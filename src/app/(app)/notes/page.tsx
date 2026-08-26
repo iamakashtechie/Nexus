@@ -9,7 +9,6 @@ import { ConfirmDialog } from "@/components/ui/Dialog";
 import { Sidebar } from "@/components/notes/Sidebar";
 import { NoteEditor } from "@/components/notes/NoteEditor";
 import { EditorHeader } from "@/components/notes/EditorHeader";
-import { FloatingCreateButton } from "@/components/notes/FloatingCreateButton";
 import { TemplateManager, applyTemplatePlaceholders, type NoteTemplate } from "@/components/editor/Templates";
 import { toast } from "sonner";
 import { useNotes } from "@/hooks/useNotes";
@@ -564,13 +563,6 @@ export default function NotesPage() {
           }}
         />
       )}
-
-      <FloatingCreateButton
-        onCreateBlank={() => void handleCreateNote()}
-        onCreateFromTemplate={() => setTemplatesOpen(true)}
-        onCreateFolder={() => void handleCreateFolder()}
-        hasNotebooks={notebooks.length > 0}
-      />
     </div>
   );
 }

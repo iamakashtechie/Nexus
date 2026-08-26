@@ -3,12 +3,13 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   LogOut,
-  Plus,
   RefreshCw,
   FileText,
-  MoreVertical,
+  FilePlus,
   FolderPlus,
   Folder,
+  MoreVertical,
+  ChevronsDownUp,
 } from "lucide-react";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import { normalizeNoteTitle } from "@/lib/fileType";
@@ -162,14 +163,6 @@ export function Sidebar({
           <div className="hidden md:flex items-center gap-1">
             <ThemeSwitcher />
             <button
-              data-testid="new-note-btn"
-              onClick={onCreateNote}
-              className="p-1.5 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors"
-              title="New Note"
-            >
-              <Plus size={16} />
-            </button>
-            <button
               onClick={onLogout}
               className="p-1.5 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors"
               title="Logout"
@@ -185,22 +178,50 @@ export function Sidebar({
         <SearchBar value={search} onChange={onSearchChange} />
 
         <div className="px-2 pt-0.5">
-          {/* Section header with refresh */}
+          {/* Section header with actions (VSCode style) */}
           <div className="px-1.5 pb-1.5 flex items-center justify-between">
             <h3 className="text-[11px] font-semibold text-muted uppercase tracking-wider">
               Explorer
             </h3>
-            <button
-              onClick={onRefresh}
-              className="p-1.5 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors"
-              title="Refresh"
-              aria-label="Refresh"
-            >
-              <RefreshCw
-                size={12}
-                className={loadingNotes ? "animate-spin" : ""}
-              />
-            </button>
+            <div className="flex items-center gap-1 md:gap-0.5">
+              <button
+                data-testid="new-note-btn"
+                onClick={onCreateNote}
+                className="p-1.5 md:p-1 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors min-h-[34px] min-w-[34px] md:min-h-0 md:min-w-0 flex items-center justify-center"
+                title="New Note"
+                aria-label="New Note"
+              >
+                <FilePlus className="w-[17px] h-[17px] md:w-[15px] md:h-[15px]" />
+              </button>
+              <button
+                onClick={() => setCreatingFolder(true)}
+                className="p-1.5 md:p-1 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors min-h-[34px] min-w-[34px] md:min-h-0 md:min-w-0 flex items-center justify-center"
+                title="New Folder"
+                aria-label="New Folder"
+              >
+                <FolderPlus className="w-[17px] h-[17px] md:w-[15px] md:h-[15px]" />
+              </button>
+              <button
+                onClick={onRefresh}
+                className="p-1.5 md:p-1 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors min-h-[34px] min-w-[34px] md:min-h-0 md:min-w-0 flex items-center justify-center"
+                title="Refresh"
+                aria-label="Refresh"
+              >
+                <RefreshCw
+                  className={`w-[16px] h-[16px] md:w-[14px] md:h-[14px] ${
+                    loadingNotes ? "animate-spin" : ""
+                  }`}
+                />
+              </button>
+              <button
+                onClick={() => setExpandedFolders(new Set())}
+                className="p-1.5 md:p-1 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors min-h-[34px] min-w-[34px] md:min-h-0 md:min-w-0 flex items-center justify-center"
+                title="Collapse All Folders"
+                aria-label="Collapse All Folders"
+              >
+                <ChevronsDownUp className="w-[17px] h-[17px] md:w-[15px] md:h-[15px]" />
+              </button>
+            </div>
           </div>
 
           {/* Loading state */}
@@ -227,6 +248,36 @@ export function Sidebar({
                 <Folder size={15} className="ml-[19px]" />
                 <span>All Notes</span>
               </button>
+
+              {/* ── Inline New Folder Form (top placement) ───── */}
+              {creatingFolder && (
+                <form
+                  className="flex items-center gap-2 px-3 py-1.5 ml-1 my-1"
+                  onSubmit={handleSubmitNewFolder}
+                >
+                  <FolderPlus
+                    size={14}
+                    className="shrink-0 text-accent/70"
+                  />
+                  <input
+                    autoFocus
+                    placeholder="Folder name"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onBlur={() => {
+                      setCreatingFolder(false);
+                      setNewFolderName("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setCreatingFolder(false);
+                        setNewFolderName("");
+                      }
+                    }}
+                    className="flex-1 text-[12px] bg-transparent outline-none border-b border-accent text-text py-0.5 placeholder:text-muted/40"
+                  />
+                </form>
+              )}
 
               {/* ── Folder tree ───────────────────────────────── */}
               {visibleNotebooks.map((nb) => {
@@ -303,45 +354,6 @@ export function Sidebar({
                   />
                 ))}
 
-              {/* ── New Folder button ─────────────────────────── */}
-              {!hasSearch &&
-                (creatingFolder ? (
-                  <form
-                    className="flex items-center gap-2 px-3 py-1.5 ml-1"
-                    onSubmit={handleSubmitNewFolder}
-                  >
-                    <FolderPlus
-                      size={14}
-                      className="shrink-0 text-muted/50"
-                    />
-                    <input
-                      autoFocus
-                      placeholder="Folder name"
-                      value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      onBlur={() => {
-                        setCreatingFolder(false);
-                        setNewFolderName("");
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") {
-                          setCreatingFolder(false);
-                          setNewFolderName("");
-                        }
-                      }}
-                      className="flex-1 text-[12px] bg-transparent outline-none border-b border-accent/50 text-text py-0.5 placeholder:text-muted/40"
-                    />
-                  </form>
-                ) : (
-                  <button
-                    onClick={() => setCreatingFolder(true)}
-                    className="w-full flex items-center gap-[5px] px-1.5 py-[7px] mt-0.5 text-[15px] md:text-[13px] text-muted/40 hover:text-muted hover:bg-surface-hover/30 rounded-lg transition-colors min-h-[34px]"
-                  >
-                    <FolderPlus size={14} className="ml-[19px]" />
-                    <span>New Folder</span>
-                  </button>
-                ))}
-
               {/* ── Empty state ────────────────────────────────── */}
               {!loadingNotes &&
                 notebooks.length === 0 &&
@@ -371,16 +383,6 @@ export function Sidebar({
         </button>
         <ThemeSwitcher />
       </div>
-
-      {/* ── Mobile FAB ──────────────────────────────────────────── */}
-      <button
-        onClick={onCreateNote}
-        className="md:hidden fixed bottom-6 right-6 w-14 h-14 rounded-full bg-accent text-bg shadow-lg flex items-center justify-center active:scale-95 transition-transform z-40"
-        title="New Note"
-        aria-label="New note"
-      >
-        <Plus size={24} strokeWidth={2.5} />
-      </button>
     </aside>
   );
 }

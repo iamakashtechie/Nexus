@@ -652,9 +652,7 @@ export function NoteEditor({
                           const childArray = Array.isArray(children) ? children : [children];
                           const codeEl = childArray.find(
                             (c): c is React.ReactElement<{ className?: string; children?: React.ReactNode }> => {
-                              if (!React.isValidElement(c)) return false;
-                              const cn = (c.props as { className?: string }).className;
-                              return Boolean(cn && cn.includes("language-"));
+                              return React.isValidElement(c);
                             }
                           );
                           if (codeEl) {
@@ -670,6 +668,13 @@ export function NoteEditor({
                               return <MermaidDiagram code={code} />;
                             }
                             return <CodeBlock language={lang} code={code} />;
+                          }
+                          const rawCode = React.Children.toArray(children)
+                            .map((c) => (typeof c === "string" ? c : ""))
+                            .join("")
+                            .replace(/\n$/, "");
+                          if (rawCode) {
+                            return <CodeBlock code={rawCode} />;
                           }
                           return <pre {...props}>{children}</pre>;
                         },
