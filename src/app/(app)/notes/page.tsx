@@ -28,7 +28,6 @@ export default function NotesPage() {
 
   const [activeNotebookId, setActiveNotebookId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -55,10 +54,6 @@ export default function NotesPage() {
   const [templatesOpen, setTemplatesOpen] = useState(false);
 
   const lastEscRef = useRef<number>(0);
-
-  const filteredNotes = notes.notes.filter((n) =>
-    activeNotebookId === null ? true : n.notebookId === activeNotebookId
-  );
 
   useEffect(() => {
     if (!notes.activeNote) return;
@@ -356,8 +351,6 @@ export default function NotesPage() {
   return (
     <div className="flex h-screen overflow-hidden bg-bg text-text selection:bg-accent/20 selection:text-text">
       <Sidebar
-        isOpen={sidebarOpen}
-        onOpenChange={setSidebarOpen}
         search={notes.search}
         onSearchChange={notes.setSearch}
         notebooks={notebooks}
@@ -369,7 +362,7 @@ export default function NotesPage() {
         onDownloadNotebookZip={handleDownloadZip}
         onNotebookContextMenu={handleNotebookContextMenu}
         onOpenNotebookActionsSheet={openFolderActionsSheet}
-        notes={filteredNotes}
+        notes={notes.notes}
         loadingNotes={notes.loading}
         activeNoteId={notes.activeNote?.id ?? null}
         onSelectNote={handleSelectNote}
