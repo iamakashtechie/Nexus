@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FilePlus, Archive } from "lucide-react";
+import { FilePlus, Archive, Pin, FileDown, Trash2, FolderInput } from "lucide-react";
 import { ContextMenu, type MenuItem } from "@/components/ui/ContextMenu";
 import { BottomSheet, type SheetItem } from "@/components/ui/BottomSheet";
 import { ConfirmDialog } from "@/components/ui/Dialog";
@@ -161,20 +161,18 @@ export default function NotesPage() {
   const buildNoteContextMenu = useCallback(
     (note: NoteWithTags, rect?: DOMRect): MenuItem[] => [
       {
-        label: note.pinned ? "Unpin" : "Pin",
+        label: note.pinned ? "Unpin Note" : "Pin Note",
+        icon: <Pin size={14} />,
         onClick: () => notes.togglePin(note),
       },
       {
         label: "Download File",
+        icon: <FileDown size={14} />,
         onClick: () => handleDownloadNote(note),
       },
-      { label: "Move to Folder", onClick: () => {}, divider: true },
-      ...notebooks.map((nb) => ({
-        label: `  📁 ${nb.name}`,
-        onClick: () => notes.moveNoteToFolder(note.id, nb.id),
-      })),
       {
-        label: "Delete",
+        label: "Delete Note",
+        icon: <Trash2 size={14} />,
         onClick: () => {
           setConfirm({
             open: true,
@@ -187,7 +185,29 @@ export default function NotesPage() {
         },
         danger: true,
         divider: true,
-      } as MenuItem,
+      },
+      ...(notebooks.length > 0
+        ? [
+            {
+              label: "Move to Folder",
+              icon: <FolderInput size={14} />,
+              onClick: () => {},
+              divider: true,
+            } as MenuItem,
+            ...(note.notebookId
+              ? [
+                  {
+                    label: "  📄 Remove from folder (Unfile)",
+                    onClick: () => notes.moveNoteToFolder(note.id, null),
+                  },
+                ]
+              : []),
+            ...notebooks.map((nb) => ({
+              label: `  📁 ${nb.name}${note.notebookId === nb.id ? " (current)" : ""}`,
+              onClick: () => notes.moveNoteToFolder(note.id, nb.id),
+            })),
+          ]
+        : []),
     ],
     [notebooks, notes, handleDownloadNote]
   );

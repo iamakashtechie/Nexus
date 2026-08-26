@@ -75,7 +75,11 @@ export function ContextMenu({ x, y, items, onClose, placement = "right" }: Conte
   };
 
   return (
-    <div ref={ref} style={style} className="min-w-[160px] py-1 bg-surface border border-border rounded-lg shadow-lg animate-in fade-in zoom-in-95 duration-100">
+    <div
+      ref={ref}
+      style={style}
+      className="min-w-[180px] max-h-[min(80vh,420px)] overflow-y-auto overflow-x-hidden py-1 bg-surface border border-border rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-100"
+    >
       {items.map((item, i) => (
         <div key={i}>
           {item.divider && <div className="h-px bg-border my-1 mx-2" />}
