@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   LogOut,
   RefreshCw,
@@ -10,11 +10,13 @@ import {
   Folder,
   MoreVertical,
   ChevronsDownUp,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import { normalizeNoteTitle } from "@/lib/fileType";
 import type { MenuItem } from "@/components/ui/ContextMenu";
-import type { NoteWithTags } from "@/types";
+import type { NoteListItem } from "@/types";
 import type { NotebookWithCount } from "@/hooks/useNotebooks";
 import { SearchBar } from "./SearchBar";
 import { FolderTreeNode } from "./FolderTreeNode";
@@ -31,20 +33,20 @@ type SidebarProps = {
   onDownloadNotebookZip: (nb: NotebookWithCount) => void;
   onNotebookContextMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
   onOpenNotebookActionsSheet: (nb: NotebookWithCount) => void;
-  notes: NoteWithTags[];
+  notes: NoteListItem[];
   loadingNotes: boolean;
   activeNoteId: string | null;
-  onSelectNote: (note: NoteWithTags) => void;
+  onSelectNote: (note: NoteListItem) => void;
   onCreateNote: () => void;
   onLogout: () => void;
   onRefresh: () => void;
   onNoteContextMenu: (
     e: React.MouseEvent,
-    note: NoteWithTags,
+    note: NoteListItem,
     rect?: DOMRect
   ) => void;
-  onOpenNoteActionsSheet: (note: NoteWithTags) => void;
-  onTogglePin: (note: NoteWithTags) => void;
+  onOpenNoteActionsSheet: (note: NoteListItem) => void;
+  onTogglePin: (note: NoteListItem) => void;
 };
 
 export function Sidebar({
@@ -74,8 +76,22 @@ export function Sidebar({
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
     new Set()
   );
+  const [isCollapsed, setIsCollapsed] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
+
+  useEffect(() => {
+    const stored = window.localStorage.getItem("nexus_sidebar_collapsed");
+    setIsCollapsed(stored === "true");
+  }, []);
+
+  const toggleSidebar = () => {
+    setIsCollapsed((current) => {
+      const next = !current;
+      window.localStorage.setItem("nexus_sidebar_collapsed", String(next));
+      return next;
+    });
+  };
 
   // Toggle a folder's expanded state and mark it as active (for note creation context)
   const toggleFolder = useCallback(
@@ -96,8 +112,8 @@ export function Sidebar({
 
   // ── Group notes by notebook ──────────────────────────────────────
   const notesByNotebook = useMemo(() => {
-    const byFolder: Record<string, NoteWithTags[]> = {};
-    const unfiled: NoteWithTags[] = [];
+    const byFolder: Record<string, NoteListItem[]> = {};
+    const unfiled: NoteListItem[] = [];
     for (const note of notes) {
       if (note.notebookId) {
         (byFolder[note.notebookId] ??= []).push(note);
@@ -147,20 +163,32 @@ export function Sidebar({
     <aside
       className={`flex-col w-full md:w-72 shrink-0 border-r border-border bg-surface relative ${
         !activeNoteId ? "flex" : "hidden md:flex"
-      }`}
+      } ${isCollapsed ? "md:w-12" : ""}`}
     >
       {/* ── Header ──────────────────────────────────────────────── */}
       <div className="flex items-center justify-between px-4 py-4 border-b border-border/50 shrink-0 z-10 bg-surface">
-        <div className="flex items-center gap-2.5">
+        <div className={`flex items-center ${isCollapsed ? "md:justify-center" : "gap-2.5"}`}>
           <div className="w-6 h-6 rounded-[4px] bg-text text-bg flex items-center justify-center font-bold text-[11px] tracking-tighter">
             N
           </div>
-          <span className="font-semibold text-base md:text-sm tracking-tight text-text">
+          <span className={`font-semibold text-base md:text-sm tracking-tight text-text ${
+            isCollapsed ? "md:hidden" : ""
+          }`}>
             Nexus
           </span>
         </div>
         <div className="flex items-center gap-1">
-          <div className="hidden md:flex items-center gap-1">
+          <button
+            onClick={toggleSidebar}
+            className="hidden md:flex p-1.5 rounded-md text-muted hover:text-text hover:bg-surface-hover transition-colors"
+            title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {isCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+          <div className={`hidden md:flex items-center gap-1 ${
+            isCollapsed ? "md:hidden" : ""
+          }`}>
             <ThemeSwitcher />
             <button
               onClick={onLogout}
@@ -174,7 +202,9 @@ export function Sidebar({
       </div>
 
       {/* ── Scrollable tree view ────────────────────────────────── */}
-      <div className="flex-1 overflow-y-auto pb-24 md:pb-4">
+      <div className={`flex-1 overflow-y-auto pb-24 md:pb-4 ${
+        isCollapsed ? "md:hidden" : ""
+      }`}>
         <SearchBar value={search} onChange={onSearchChange} />
 
         <div className="px-2 pt-0.5">
@@ -391,16 +421,16 @@ export function Sidebar({
 // Compact variant of the old NoteListItem, designed for nesting inside folders.
 
 type NoteTreeItemProps = {
-  note: NoteWithTags;
+  note: NoteListItem;
   isActive: boolean;
-  onSelect: (note: NoteWithTags) => void;
+  onSelect: (note: NoteListItem) => void;
   onContextMenu: (
     e: React.MouseEvent,
-    note: NoteWithTags,
+    note: NoteListItem,
     rect?: DOMRect
   ) => void;
-  onOpenActionsSheet: (note: NoteWithTags) => void;
-  onTogglePin: (note: NoteWithTags) => void;
+  onOpenActionsSheet: (note: NoteListItem) => void;
+  onTogglePin: (note: NoteListItem) => void;
 };
 
 function NoteTreeItem({
@@ -422,7 +452,7 @@ function NoteTreeItem({
         isActive
           ? "bg-surface-hover/80 text-text"
           : "hover:bg-surface-hover/50 text-text/80"
-      }`}
+      } ${note.pending ? "opacity-60" : ""}`}
     >
       <FileText size={14} strokeWidth={1.5} className="shrink-0 text-muted/50" />
       <div className="flex-1 min-w-0">
@@ -432,6 +462,9 @@ function NoteTreeItem({
           }`}
         >
           {normalizeNoteTitle(note.title)}
+          {note.pending && (
+            <span className="ml-1 text-[10px] text-muted/60">Saving…</span>
+          )}
         </p>
       </div>
 

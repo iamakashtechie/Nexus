@@ -1,12 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Editor } from "@tiptap/core";
 import { Search, X, ChevronUp, ChevronDown } from "lucide-react";
 
 type FindInNoteProps = {
-  editor: Editor | null;
-  isMarkdown: boolean;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   textareaValue: string;
 };
@@ -14,8 +11,6 @@ type FindInNoteProps = {
 type Match = { from: number; to: number };
 
 export function FindInNote({
-  editor,
-  isMarkdown,
   textareaRef,
   textareaValue,
 }: FindInNoteProps) {
@@ -30,32 +25,15 @@ export function FindInNote({
       if (!q) return [];
       const needle = q.toLowerCase();
       const out: Match[] = [];
-
-      if (isMarkdown) {
-        const haystack = textareaValue.toLowerCase();
-        let idx = haystack.indexOf(needle);
-        while (idx !== -1) {
-          out.push({ from: idx, to: idx + needle.length });
-          idx = haystack.indexOf(needle, idx + 1);
-        }
-        return out;
+      const haystack = textareaValue.toLowerCase();
+      let idx = haystack.indexOf(needle);
+      while (idx !== -1) {
+        out.push({ from: idx, to: idx + needle.length });
+        idx = haystack.indexOf(needle, idx + 1);
       }
-
-      if (!editor) return [];
-      const doc = editor.state.doc;
-      doc.descendants((node, pos) => {
-        if (node.isText) {
-          const text = node.text?.toLowerCase() ?? "";
-          let idx = text.indexOf(needle);
-          while (idx !== -1) {
-            out.push({ from: pos + idx, to: pos + idx + needle.length });
-            idx = text.indexOf(needle, idx + 1);
-          }
-        }
-      });
       return out;
     },
-    [editor, isMarkdown, textareaValue]
+    [textareaValue]
   );
 
   useEffect(() => {
@@ -85,33 +63,16 @@ export function FindInNote({
       setActiveIndex(safeIdx);
       const m = matches[safeIdx];
 
-      if (isMarkdown) {
-        const ta = textareaRef.current;
-        if (!ta) return;
-        ta.focus();
-        ta.setSelectionRange(m.from, m.to);
-        const before = textareaValue.slice(0, m.from);
-        const lineCount = before.split("\n").length;
-        const lineHeight = 20;
-        ta.scrollTop = Math.max(0, (lineCount - 5) * lineHeight);
-        return;
-      }
-
-      if (!editor) return;
-      editor.commands.focus();
-      try {
-        editor.commands.setTextSelection({ from: m.from, to: m.to });
-      } catch {
-        /* ignore out-of-bounds */
-      }
-      const coords = editor.view.coordsAtPos(m.from);
-      const scrollContainer = document.querySelector("main") as HTMLElement | null;
-      if (scrollContainer) {
-        const offset = coords.top - scrollContainer.getBoundingClientRect().top - 80;
-        scrollContainer.scrollBy({ top: offset, behavior: "smooth" });
-      }
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(m.from, m.to);
+      const before = textareaValue.slice(0, m.from);
+      const lineCount = before.split("\n").length;
+      const lineHeight = 20;
+      ta.scrollTop = Math.max(0, (lineCount - 5) * lineHeight);
     },
-    [matches, isMarkdown, textareaRef, textareaValue, editor]
+    [matches, textareaRef, textareaValue]
   );
 
   useEffect(() => {
@@ -133,7 +94,7 @@ export function FindInNote({
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Find in note…"
+        aria-label="Find in note" placeholder="Find in note…"
         className="w-[180px] bg-transparent text-[12px] outline-none text-text placeholder:text-muted/50"
         onKeyDown={(e) => {
           if (e.key === "Enter") {

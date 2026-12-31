@@ -2,323 +2,321 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useRecovery } from "./useRecovery";
 import { useApi } from "@/hooks/useApi";
-import type { NoteWithTags } from "@/types";
+import { readClientCache, writeClientCache } from "@/lib/clientCache";
+import { NoteDraft, summary, type Edit, type SaveState } from "@/lib/noteDrafts";
+import type { NoteListItem, NoteWithNotebook, CreateNoteInput } from "@/types";
+
+const NOTES_CACHE_KEY = "notes:list";
+type Detail = { success: boolean; data: NoteWithNotebook };
+type Snapshot = { note: NoteWithNotebook; status: SaveState };
 
 export function useNotes() {
   const { apiFetch } = useApi();
-  const [notes, setNotes] = useState<NoteWithTags[]>([]);
+  const [notes, setNotes] = useState<NoteListItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeNote, setActiveNote] = useState<NoteWithTags | null>(null);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const recovery = useRecovery(!loading && !loadError);
+  const { capture, confirmed } = recovery;
+  const [openErrors, setOpenErrors] = useState<Record<string, boolean>>({});
+  const [autoSaveEnabled, setAutomatic] = useState(true);
+  const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
+  const drafts = useRef(new Map<string, NoteDraft>());
+  const requests = useRef(new Map<string, Promise<Detail>>());
+  const deleting = useRef(new Set<string>());
+  const mutating = useRef(new Set<string>());
+  const indexVersion = useRef(0);
 
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingPayloadRef = useRef<{
-    noteId: string;
-    payload: Record<string, unknown>;
-  } | null>(null);
+  const fetchNotes = useCallback(async () => {
+    const version = ++indexVersion.current;
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const result = await apiFetch<{ success: boolean; data: NoteListItem[] }>("/api/notes");
+      if (!result.success) throw Error();
+      if (version === indexVersion.current) setNotes(result.data.map(summary));
+    } catch {
+      if (version === indexVersion.current) setLoadError(true);
+    } finally {
+      if (version === indexVersion.current) setLoading(false);
+    }
+  }, [apiFetch]);
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 250);
-    return () => clearTimeout(t);
-  }, [search]);
+    const cached = readClientCache<NoteListItem[]>(NOTES_CACHE_KEY, 60_000);
+    if (Array.isArray(cached)) setNotes(cached.filter((n) => !n.pending).map(summary));
+    void fetchNotes();
+  }, [fetchNotes]);
 
-  const fetchNotes = useCallback(
-    async (q?: string) => {
-      setLoading(true);
-      const params = q ? `?q=${encodeURIComponent(q)}` : "";
-      try {
-        const res = await apiFetch<{
-          success: boolean;
-          data: NoteWithTags[];
-        }>(`/api/notes${params}`);
-        if (res.success) setNotes(res.data);
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Failed to load notes"
-        );
-      } finally {
-        setLoading(false);
-      }
+  useEffect(() => {
+    if (!loading && !loadError) {
+      writeClientCache(NOTES_CACHE_KEY, notes.filter((n) => !n.pending).map(summary));
+    }
+  }, [notes, loading, loadError]);
+
+  const remember = useCallback(
+    (note: NoteWithNotebook) => {
+      const id = note.id;
+      if (drafts.current.has(id)) return;
+      const draft: NoteDraft = new NoteDraft(
+        note,
+        async (patch) => {
+          const result = await apiFetch<Detail>(`/api/notes/${id}`, {
+            method: "PATCH",
+            body: JSON.stringify(patch),
+          });
+          if (!result.success) throw Error("Save failed");
+          const { title, updatedAt } = result.data;
+          setNotes((items) => items.map((item) => (item.id === id ? { ...item, title, updatedAt } : item)));
+          return result.data;
+        },
+        () => {
+          if (drafts.current.get(id) !== draft) return;
+          if (draft.status === "saved") confirmed(draft);
+          const snapshot = { note: draft.note, status: draft.status };
+          setSnapshots((old) => ({ ...old, [id]: snapshot }));
+          if (draft.status === "failed") {
+            toast.error(`Could not save ${draft.note.title}`, {
+              id: "save-" + id,
+              duration: Infinity,
+              action: { label: "Retry", onClick: () => void draft.save() },
+            });
+          } else toast.dismiss("save-" + id);
+        },
+      );
+      drafts.current.set(id, draft);
+      setSnapshots((old) => ({ ...old, [id]: { note, status: "saved" } }));
     },
-    [apiFetch]
+    [apiFetch, confirmed],
   );
 
-  useEffect(() => {
-    void fetchNotes(debouncedSearch);
-  }, [fetchNotes, debouncedSearch]);
+  // Only the requested ID controls selection. A late response can populate
+  // its own cache entry, but cannot select a different note.
+  const loadNote = useCallback(
+    async (id: string) => {
+      if (drafts.current.has(id)) return;
+      setOpenErrors((old) => ({ ...old, [id]: false }));
+      let request = requests.current.get(id);
+      if (!request) {
+        request = apiFetch<Detail>(`/api/notes/${id}`);
+        requests.current.set(id, request);
+      }
+      try {
+        const result = await request;
+        if (!result.success) throw Error();
+        if (requests.current.get(id) === request) remember(result.data);
+      } catch {
+        if (requests.current.get(id) === request) setOpenErrors((old) => ({ ...old, [id]: true }));
+      } finally {
+        if (requests.current.get(id) === request) requests.current.delete(id);
+      }
+    },
+    [apiFetch, remember],
+  );
 
   const createNote = useCallback(
-    async (
-      notebookId: string | null,
-      overrides?: {
-        title?: string;
-        markdownContent?: string;
-        content?: object;
-        fileType?: string;
-      }
-    ) => {
+    async (notebookId: string | null, overrides: Partial<CreateNoteInput> = {}) => {
+      const title = overrides.title ?? "Untitled.md";
+      const fileType = overrides.fileType ?? ".md";
+      const id = "optimistic-note-" + crypto.randomUUID();
+      const now = new Date();
+      const pending: NoteListItem = {
+        id,
+        title,
+        fileType,
+        notebookId,
+        notebook: null,
+        pinned: false,
+        createdAt: now,
+        updatedAt: now,
+        pending: true,
+      };
+      setNotes((items) => [pending, ...items]);
       try {
-        const title = overrides?.title ?? "Untitled.md";
-        const fileType = overrides?.fileType ?? ".md";
-        const res = await apiFetch<{ success: boolean; data: NoteWithTags }>(
-          "/api/notes",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              title,
-              fileType,
-              markdownContent: overrides?.markdownContent ?? "",
-              content:
-                overrides?.content ?? {
-                  type: "doc",
-                  content: [{ type: "paragraph" }],
-                },
-              ...(notebookId ? { notebookId } : {}),
-            }),
-          }
-        );
-        if (res.success) {
-          setNotes((prev) => [res.data, ...prev]);
-          setActiveNote(res.data);
-          return res.data;
-        }
-        return null;
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Failed to create note"
-        );
+        const result = await apiFetch<Detail>("/api/notes", {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            fileType,
+            markdownContent: overrides.markdownContent ?? "",
+            content: overrides.content ?? { type: "doc", content: [{ type: "paragraph" }] },
+            notebookId: notebookId ?? undefined,
+          }),
+        });
+        if (!result.success) throw Error();
+        remember(result.data);
+        setNotes((items) => [summary(result.data), ...items.filter((item) => item.id !== id)]);
+        return result.data;
+      } catch {
+        setNotes((items) => items.filter((item) => item.id !== id));
+        toast.error("Could not create note");
         return null;
       }
     },
-    [apiFetch]
+    [apiFetch, remember],
   );
 
-  const triggerApiSave = useCallback(
-    async (noteId: string, payload: Record<string, unknown>) => {
-      setSaving(true);
-      try {
-        const res = await apiFetch<{ success: boolean; data: NoteWithTags }>(
-          `/api/notes/${noteId}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify(payload),
-          }
-        );
-        setSaving(false);
-        setHasUnsavedChanges(false);
-        if (res.success) {
-          setActiveNote((prev) =>
-            prev?.id === noteId
-              ? { ...prev, updatedAt: res.data.updatedAt }
-              : prev
-          );
-          setNotes((prev) =>
-            prev.map((n) =>
-              n.id === noteId
-                ? {
-                    ...n,
-                    title: res.data.title,
-                    updatedAt: res.data.updatedAt,
-                    pinned: res.data.pinned,
-                    tags: res.data.tags,
-                  }
-                : n
-            )
-          );
-        }
-      } catch (err) {
-        setSaving(false);
-        toast.error(err instanceof Error ? err.message : "Save failed");
-      }
+  // Open and unsaved drafts stay resident. Limit the rest of the detail cache.
+  const prune = useCallback((open: Set<string>) => {
+    const entries = drafts.current;
+    if (entries.size <= 32) return;
+    const evicted = new Set<string>();
+    for (const [id, draft] of entries) {
+      if (entries.size <= 32) break;
+      if (open.has(id) || draft.dirty || mutating.current.has(id)) continue;
+      entries.delete(id);
+      evicted.add(id);
+    }
+    if (evicted.size)
+      setSnapshots((old) => {
+        const next = { ...old };
+        evicted.forEach((id) => {
+          delete next[id];
+        });
+        return next;
+      });
+  }, []);
+
+  const save = useCallback(async (id: string) => {
+    const draft = drafts.current.get(id);
+    if (!draft) return true;
+    return (await draft.save()) && !draft.dirty;
+  }, []);
+
+  const edit = useCallback(
+    (id: string, patch: Edit) => {
+      const draft = drafts.current.get(id);
+      if (!draft || deleting.current.has(id)) return;
+      draft.edit(patch, autoSaveEnabled);
+      capture(draft);
     },
-    [apiFetch]
+    [autoSaveEnabled, capture],
   );
 
-  const autoSave = useCallback(
-    (
-      noteId: string,
-      field: "title" | "content" | "markdownContent" | "fileType" | "pinned" | "tags",
-      value: unknown
-    ) => {
-      setHasUnsavedChanges(true);
-      if (!autoSaveEnabled) return;
-
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-
-      if (pendingPayloadRef.current?.noteId === noteId) {
-        pendingPayloadRef.current.payload[field] = value;
-      } else {
-        pendingPayloadRef.current = { noteId, payload: { [field]: value } };
-      }
-
-      const t = setTimeout(() => {
-        const p = pendingPayloadRef.current;
-        if (p && Object.keys(p.payload).length > 0) {
-          pendingPayloadRef.current = null;
-          void triggerApiSave(p.noteId, p.payload);
-        }
-      }, 1000);
-      saveTimeoutRef.current = t;
-    },
-    [autoSaveEnabled, triggerApiSave]
-  );
-
-  const flushPending = useCallback(() => {
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = null;
-    }
-    const p = pendingPayloadRef.current;
-    if (p && Object.keys(p.payload).length > 0) {
-      pendingPayloadRef.current = null;
-      void triggerApiSave(p.noteId, p.payload);
-    }
-  }, [triggerApiSave]);
-
-  const handleManualSave = useCallback(async () => {
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = null;
-    }
-    pendingPayloadRef.current = null;
-    if (!activeNote || !hasUnsavedChanges) return;
-    const { resolveNoteFileType } = await import("@/lib/fileType");
-    const resolvedFileType = resolveNoteFileType({
-      title: activeNote.title,
-      fileType: activeNote.fileType,
-    });
-    const savePayload =
-      resolvedFileType === ".md"
-        ? {
-            title: activeNote.title,
-            fileType: resolvedFileType,
-            markdownContent: activeNote.markdownContent ?? "",
-          }
-        : {
-            title: activeNote.title,
-            fileType: resolvedFileType,
-            content: activeNote.content,
-          };
-    await triggerApiSave(activeNote.id, savePayload);
-  }, [activeNote, hasUnsavedChanges, triggerApiSave]);
-
-  const closeActiveNote = useCallback(() => {
-    flushPending();
-    if (activeNote) {
-      setNotes((prev) =>
-        prev.map((n) => (n.id === activeNote.id ? { ...n, ...activeNote } : n))
-      );
-    }
-    setActiveNote(null);
-    setHasUnsavedChanges(false);
-  }, [activeNote, flushPending]);
-
-  const switchNote = useCallback(
-    (note: NoteWithTags) => {
-      flushPending();
-      setActiveNote(note);
-      setHasUnsavedChanges(false);
-    },
-    [flushPending]
-  );
+  const setAutoSaveEnabled = useCallback((enabled: boolean) => {
+    setAutomatic(enabled);
+    drafts.current.forEach((draft) => draft.schedule(enabled));
+  }, []);
 
   const deleteNote = useCallback(
     async (id: string) => {
+      if (mutating.current.has(id) || drafts.current.get(id)?.dirty) return false;
+      mutating.current.add(id);
+      deleting.current.add(id);
       try {
         await apiFetch(`/api/notes/${id}`, { method: "DELETE" });
-        setNotes((prev) => prev.filter((n) => n.id !== id));
-        if (activeNote?.id === id) setActiveNote(null);
-        toast.success("Note deleted");
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Delete failed");
-      }
-    },
-    [apiFetch, activeNote]
-  );
-
-  const togglePin = useCallback(
-    async (note: NoteWithTags) => {
-      try {
-        const res = await apiFetch<{ success: boolean; data: NoteWithTags }>(
-          `/api/notes/${note.id}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({ pinned: !note.pinned }),
-          }
-        );
-        if (res.success) {
-          setNotes((prev) =>
-            prev.map((n) => (n.id === note.id ? res.data : n))
-          );
-          if (activeNote?.id === note.id) setActiveNote(res.data);
-        }
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Pin failed");
-      }
-    },
-    [apiFetch, activeNote]
-  );
-
-  const moveNoteToFolder = useCallback(
-    async (noteId: string, notebookId: string | null) => {
-      try {
-        await apiFetch(`/api/notes/${noteId}`, {
-          method: "PATCH",
-          body: JSON.stringify({ notebookId }),
+        requests.current.delete(id);
+        drafts.current.delete(id);
+        setSnapshots((old) => {
+          const copy = { ...old };
+          delete copy[id];
+          return copy;
         });
-        void fetchNotes(debouncedSearch);
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Move failed");
+        setNotes((items) => items.filter((item) => item.id !== id));
+        return true;
+      } catch {
+        toast.error("Could not delete note");
+        return false;
+      } finally {
+        deleting.current.delete(id);
+        mutating.current.delete(id);
       }
     },
-    [apiFetch, debouncedSearch, fetchNotes]
+    [apiFetch],
   );
 
-  const updateActiveNote = useCallback((updater: (n: NoteWithTags) => NoteWithTags) => {
-    setActiveNote((prev: any) => (prev ? updater(prev) : prev));
+  const changeMetadata = useCallback(
+    async (id: string, patch: { pinned: boolean } | { notebookId: string | null }) => {
+      if (mutating.current.has(id)) return false;
+      const original = notes.find((item) => item.id === id);
+      if (!original || original.pending) return false;
+      mutating.current.add(id);
+      const apply = (fields: Partial<NoteListItem>) =>
+        setNotes((items) => items.map((item) => (item.id === id ? { ...item, ...fields } : item)));
+      apply(patch);
+      try {
+        const result = await apiFetch<Detail>(`/api/notes/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        });
+        if (!result.success) throw Error();
+        const { notebook, notebookId, pinned, updatedAt } = result.data;
+        const fields = { notebook, notebookId, pinned, updatedAt };
+        apply(fields);
+        const draft = drafts.current.get(id);
+        if (draft) {
+          draft.note = { ...draft.note, ...fields };
+          const note = draft.note;
+          setSnapshots((old) => ({ ...old, [id]: { note, status: draft.status } }));
+        } else if (requests.current.has(id)) {
+          remember(result.data);
+        }
+        return true;
+      } catch {
+        apply("pinned" in patch ? { pinned: original.pinned } : { notebookId: original.notebookId });
+        toast.error("Could not update note");
+        return false;
+      } finally {
+        mutating.current.delete(id);
+      }
+    },
+    [apiFetch, notes, remember],
+  );
+
+  useEffect(() => {
+    const entries = drafts.current;
+    const warn = (event: Event) => {
+      if (![...entries.values()].some((draft) => draft.dirty)) return;
+      event.preventDefault();
+      if (event instanceof BeforeUnloadEvent) event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    window.addEventListener("nexus:can-leave", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("nexus:can-leave", warn);
+    };
   }, []);
 
-  useEffect(() => {
-    return () => {
-      flushPending();
+  function folderChanged(id: string, name?: string) {
+    const adjust = <T extends NoteListItem>(item: T): T => {
+      if (item.notebookId !== id) return item;
+      if (!name) return { ...item, notebookId: null, notebook: null };
+      return { ...item, notebook: { ...item.notebook, id, name } };
     };
-  }, [flushPending]);
+    setNotes((items) => items.map(adjust));
+    drafts.current.forEach((draft) => {
+      draft.note = adjust(draft.note);
+    });
+    setSnapshots((old) =>
+      Object.fromEntries(
+        Object.entries(old).map(([key, entry]) => [key, { ...entry, note: adjust(entry.note) }]),
+      ),
+    );
+  }
 
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (hasUnsavedChanges && !autoSaveEnabled && activeNote) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [hasUnsavedChanges, autoSaveEnabled, activeNote]);
-
+  const status = useCallback((id: string) => drafts.current.get(id)?.status ?? "saved", []);
   return {
     notes,
+    recovery,
+    configureRecovery: (enabled: boolean) => recovery.configure(enabled, drafts.current.values()),
     loading,
-    activeNote,
-    search,
-    setSearch,
+    loadError,
+    snapshots,
+    openErrors,
     autoSaveEnabled,
     setAutoSaveEnabled,
-    saving,
-    hasUnsavedChanges,
     createNote,
-    switchNote,
-    closeActiveNote,
+    loadNote,
     deleteNote,
-    togglePin,
-    moveNoteToFolder,
-    autoSave,
-    handleManualSave,
-    updateActiveNote,
+    folderChanged,
+    status,
+    prune,
+    togglePin: (note: NoteListItem) => changeMetadata(note.id, { pinned: !note.pinned }),
+    moveNoteToFolder: (id: string, notebookId: string | null) => changeMetadata(id, { notebookId }),
+    edit,
+    save,
     fetchNotes,
   };
 }

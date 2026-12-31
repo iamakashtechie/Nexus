@@ -1,587 +1,556 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { FilePlus, Archive, Pin, FileDown, Trash2, FolderInput } from "lucide-react";
-import { ContextMenu, type MenuItem } from "@/components/ui/ContextMenu";
-import { BottomSheet, type SheetItem } from "@/components/ui/BottomSheet";
-import { ConfirmDialog } from "@/components/ui/Dialog";
-import { Sidebar } from "@/components/notes/Sidebar";
-import { NoteEditor } from "@/components/notes/NoteEditor";
-import { EditorHeader } from "@/components/notes/EditorHeader";
-import { TemplateManager, applyTemplatePlaceholders, type NoteTemplate } from "@/components/editor/Templates";
+import dynamic from "next/dynamic";
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+  EllipsisVertical,
+  ListChecks,
+  Eye,
+  Home,
+  LayoutGrid,
+  List,
+  Maximize,
+  Minimize,
+  PanelLeft,
+  Pencil,
+  Pin,
+  Plus,
+  Search,
+  Settings,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
-import { useNotes } from "@/hooks/useNotes";
-import { useNotebooks } from "@/hooks/useNotebooks";
-import { useDownload } from "@/hooks/useDownload";
-import type { NoteWithTags } from "@/types";
-import type { NotebookWithCount } from "@/hooks/useNotebooks";
-import { normalizeNoteTitle } from "@/lib/fileType";
+import { Actions, type Menu } from "@/components/workspace/Actions";
+import { Dialog, label, Places, Tabs, target } from "@/components/workspace/Controls";
+import { RecoveryNotice } from "@/components/workspace/Recovery";
+import { Explorer, SidePanel } from "@/components/workspace/Explorer";
+import { useController } from "@/components/workspace/WorkspaceProvider";
+import { legacyPreview } from "@/lib/legacyNote";
+import { displayName, library } from "@/lib/workspace";
+import { NameSearch } from "@/components/workspace/NameSearch";
+
+const NoteEditor = dynamic(() => import("@/components/notes/NoteEditor").then((m) => m.NoteEditor), {
+  ssr: false,
+  loading: () => <p className="nx-empty">Loading editor…</p>,
+});
 
 export default function NotesPage() {
-  const router = useRouter();
-  const notes = useNotes();
-  const { notebooks, createNotebook, renameNotebook, deleteNotebook, fetchNotebooks } =
-    useNotebooks();
-  const { downloadFile } = useDownload();
-
-  const [activeNotebookId, setActiveNotebookId] = useState<string | null>(null);
-  const [isEditing, setIsEditing] = useState(false);
-
-  const [ctxMenu, setCtxMenu] = useState<{
-    x: number;
-    y: number;
-    items: MenuItem[];
-    placement?: "right" | "left";
-  } | null>(null);
-
-  const [bottomSheet, setBottomSheet] = useState<{
-    open: boolean;
-    title: string;
-    items: SheetItem[];
-  }>({ open: false, title: "", items: [] });
-
-  const [confirm, setConfirm] = useState<{
-    open: boolean;
-    title: string;
-    description?: string;
-    confirmLabel?: string;
-    destructive?: boolean;
-    onConfirm: () => void;
-  }>({ open: false, title: "", onConfirm: () => {} });
-
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-
-  const lastEscRef = useRef<number>(0);
+  const w = useController();
+  const { place, here, active, prefs, mobile, focus, notes, folders, noteId } = w;
+  const [menu, show] = useState<Menu | null>(null);
+  const [globalSearch, setGlobalSearch] = useState(false);
+  const [context, setContext] = useState(false);
+  const [searchView, setSearchView] = useState<typeof here.position | null>(null);
+  const searching = searchView === here.position;
+  function setSearching(value: boolean) {
+    setSearchView(value ? here.position : null);
+  }
+  const main = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const title = label(w, place);
+  const item = notes.notes.find((n) => n.id === noteId);
+  const folderId = place.kind === "folder" ? place.id : (item?.notebookId ?? null);
+  const folder = folders.notebooks.find((f) => f.id === folderId);
+  const entry = noteId ? notes.snapshots[noteId] : undefined;
+  const legacy = entry ? legacyPreview(entry.note) : null;
+  const status = entry?.status;
+  const writing = !!noteId;
+  const start = place.kind === "start";
+  const sidebar = !mobile && !start && !focus && !prefs.collapsed;
+  const showSearch = !writing && !start && (searching || !!here.query);
+  const key = active.id + "-" + ("id" in place ? place.id : place.kind);
 
   useEffect(() => {
-    if (!notes.activeNote) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const now = Date.now();
-      if (now - lastEscRef.current < 400) {
-        handleCloseWithConfirm();
-        lastEscRef.current = 0;
-      } else {
-        lastEscRef.current = now;
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notes.activeNote]);
+    document.title = title + " · Nexus";
+  }, [title]);
 
-  const handleCloseWithConfirm = useCallback(async () => {
-    if (
-      notes.hasUnsavedChanges &&
-      !notes.autoSaveEnabled &&
-      notes.activeNote
-    ) {
-      setConfirm({
-        open: true,
-        title: `Save changes to "${notes.activeNote.title}"?`,
-        description:
-          "You have unsaved changes. Do you want to save them before closing?",
-        onConfirm: async () => {
-          await notes.handleManualSave();
-        },
-      });
-      return;
-    }
-    notes.closeActiveNote();
-  }, [notes]);
+  useEffect(() => {
+    if (document.activeElement?.closest(".nx-tabs")) return;
+    main.current?.focus({ preventScroll: true });
+  }, [key]);
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-    } finally {
-      localStorage.removeItem("nexus_token");
-      localStorage.removeItem("nexus_login_at");
-      router.replace("/login");
-    }
-  }, [router]);
+  useEffect(() => {
+    if (searching) search.current?.focus();
+  }, [searching]);
 
-  const handleCreateNote = useCallback(async () => {
-    const created = await notes.createNote(activeNotebookId);
-    if (created) setIsEditing(true);
-  }, [notes, activeNotebookId]);
+  function create() {
+    void w.guard(noteId ? [noteId] : [], async () => {
+      const created = await notes.createNote(folderId);
+      if (created) w.created(created.id);
+    });
+  }
+  function toggleGrid() {
+    w.patch({ grid: !here.grid });
+    if (!mobile && !writing) w.setPrefs({ ...prefs, grid: !here.grid });
+  }
 
-  const handleCreateFromTemplate = useCallback(
-    async (template: NoteTemplate) => {
-      const title = applyTemplatePlaceholders(template.title || "Untitled");
-      const md = applyTemplatePlaceholders(template.markdownContent ?? "");
-      const created = await notes.createNote(activeNotebookId, {
-        title,
-        markdownContent: md,
-        fileType: ".md",
-      });
-      if (!created) return;
-      setIsEditing(true);
-      toast.success(`Created from "${template.name}"`);
-    },
-    [notes, activeNotebookId]
-  );
-
-  const handleCreateFolder = useCallback(async () => {
-    const name = window.prompt("Folder name");
-    if (!name || !name.trim()) return;
-    await createNotebook(name.trim());
-  }, [createNotebook]);
-
-  const handleDownloadNote = useCallback(
-    (note: NoteWithTags) => {
-      void downloadFile(
-        `/api/notes/${note.id}/download`,
-        note.title,
-        "Note downloaded."
-      );
-    },
-    [downloadFile]
-  );
-
-  const handleDownloadZip = useCallback(
-    (nb: NotebookWithCount) => {
-      void downloadFile(
-        `/api/notebooks/${nb.id}/download`,
-        `${nb.name}.zip`,
-        "Folder download started."
-      );
-    },
-    [downloadFile]
-  );
-
-  const handleDownloadAllNotes = useCallback(() => {
-    void downloadFile(
-      '/api/notes/download',
-      'nexus-backup.zip',
-      'Backup download started.'
-    );
-  }, [downloadFile]);
-
-  const buildNoteContextMenu = useCallback(
-    (note: NoteWithTags, rect?: DOMRect): MenuItem[] => [
-      {
-        label: note.pinned ? "Unpin Note" : "Pin Note",
-        icon: <Pin size={14} />,
-        onClick: () => notes.togglePin(note),
-      },
-      {
-        label: "Download File",
-        icon: <FileDown size={14} />,
-        onClick: () => handleDownloadNote(note),
-      },
-      {
-        label: "Delete Note",
-        icon: <Trash2 size={14} />,
-        onClick: () => {
-          setConfirm({
-            open: true,
-            title: "Delete note?",
-            description: `"${note.title}" will be permanently deleted.`,
-            destructive: true,
-            confirmLabel: "Delete",
-            onConfirm: () => notes.deleteNote(note.id),
-          });
-        },
-        danger: true,
-        divider: true,
-      },
-      ...(notebooks.length > 0
-        ? [
-            {
-              label: "Move to Folder",
-              icon: <FolderInput size={14} />,
-              onClick: () => {},
-              divider: true,
-            } as MenuItem,
-            ...(note.notebookId
-              ? [
-                  {
-                    label: "  📄 Remove from folder (Unfile)",
-                    onClick: () => notes.moveNoteToFolder(note.id, null),
-                  },
-                ]
-              : []),
-            ...notebooks.map((nb) => ({
-              label: `  📁 ${nb.name}${note.notebookId === nb.id ? " (current)" : ""}`,
-              onClick: () => notes.moveNoteToFolder(note.id, nb.id),
-            })),
-          ]
-        : []),
-    ],
-    [notebooks, notes, handleDownloadNote]
-  );
-
-  const openNoteActionsSheet = useCallback(
-    (note: NoteWithTags) => {
-      setBottomSheet({
-        open: true,
-        title: "Note Actions",
-        items: [
-          {
-            label: note.pinned ? "Unpin Note" : "Pin Note",
-            onClick: () => notes.togglePin(note),
-          },
-          {
-            label: "Download",
-            onClick: () => handleDownloadNote(note),
-          },
-          {
-            label: "Delete Note",
-            danger: true,
-            onClick: () => {
-              setConfirm({
-                open: true,
-                title: "Delete note?",
-                description: `"${note.title}" will be permanently deleted.`,
-                destructive: true,
-                confirmLabel: "Delete",
-                onConfirm: () => notes.deleteNote(note.id),
-              });
-            },
-          },
-        ],
-      });
-    },
-    [notes, handleDownloadNote]
-  );
-
-  const openFolderActionsSheet = useCallback(
-    (nb: NotebookWithCount) => {
-      setBottomSheet({
-        open: true,
-        title: "Folder Actions",
-        items: [
-          {
-            label: "Download (.zip)",
-            onClick: () => handleDownloadZip(nb),
-          },
-          {
-            label: "Delete Folder",
-            danger: true,
-            onClick: () => {
-              setConfirm({
-                open: true,
-                title: "Delete folder?",
-                description: `"${nb.name}" will be deleted. Notes inside will become unfiled.`,
-                destructive: true,
-                confirmLabel: "Delete",
-                onConfirm: () => deleteNotebook(nb.id),
-              });
-            },
-          },
-        ],
-      });
-    },
-    [deleteNotebook, handleDownloadZip]
-  );
-
-  const handleDeleteNotebook = useCallback(
-    (nb: NotebookWithCount) => {
-      setConfirm({
-        open: true,
-        title: "Delete folder?",
-        description: `"${nb.name}" will be deleted. Notes inside will become unfiled.`,
-        destructive: true,
-        confirmLabel: "Delete",
-        onConfirm: () => deleteNotebook(nb.id),
-      });
-    },
-    [deleteNotebook]
-  );
-
-  const handleNoteContextMenu = useCallback(
-    (e: React.MouseEvent, note: NoteWithTags, rect?: DOMRect) => {
-      const x = rect?.left ?? e.clientX;
-      const y = rect?.bottom ?? e.clientY;
-      setCtxMenu({
-        x,
-        y,
-        items: buildNoteContextMenu(note, rect),
-        placement: rect ? "left" : "right",
-      });
-    },
-    [buildNoteContextMenu]
-  );
-
-  const handleNotebookContextMenu = useCallback(
-    (e: React.MouseEvent, items: MenuItem[]) => {
-      e.preventDefault();
-      setCtxMenu({ x: e.clientX, y: e.clientY, items });
-    },
-    []
-  );
-
-  const handleSelectNote = useCallback(
-    (note: NoteWithTags) => {
-      if (notes.activeNote?.id === note.id) {
-        setIsEditing(false);
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (
+        menu ||
+        w.busy ||
+        e.isComposing ||
+        w.warning ||
+        e.defaultPrevented ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      const k = e.key.toLowerCase();
+      if (w.selecting) {
+        if (k === "escape" || k === "backspace") {
+          e.preventDefault();
+          w.setPicked(null);
+        }
         return;
       }
       if (
-        notes.hasUnsavedChanges &&
-        !notes.autoSaveEnabled &&
-        notes.activeNote
+        (e.ctrlKey || e.metaKey) &&
+        k === "a" &&
+        !writing &&
+        !window.getSelection()?.toString() &&
+        (e.target === main.current || e.target === document.body)
       ) {
-        setConfirm({
-          open: true,
-          title: `Save changes to "${notes.activeNote.title}"?`,
-          description:
-            "You have unsaved changes. Do you want to save them before switching?",
-          onConfirm: async () => {
-            await notes.handleManualSave();
-            notes.switchNote(note);
-          },
-        });
+        e.preventDefault();
+        main.current
+          ?.querySelector(".nx-selectable")
+          ?.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true }),
+          );
         return;
       }
-      notes.switchNote(note);
-      setIsEditing(false);
-    },
-    [notes]
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (k === "s" && !e.shiftKey) {
+          e.preventDefault();
+          setGlobalSearch(true);
+          return;
+        }
+        if (!mobile && (k === "t" || (k === "w" && !e.shiftKey))) {
+          e.preventDefault();
+          if (e.repeat) return;
+          if (k === "w") w.closeTab(active.id);
+          else if (e.shiftKey) w.reopenTab();
+          else w.open({ kind: "start" }, true);
+          return;
+        }
+      }
+      const typing =
+        e.target instanceof HTMLElement &&
+        (e.target.isContentEditable || e.target.closest("input,textarea,select"));
+      if (!typing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "Backspace") {
+        e.preventDefault();
+        if (!e.repeat) w.back();
+        return;
+      }
+      if (e.key === "F10" && e.shiftKey) {
+        e.preventDefault();
+        setContext(true);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (focus) w.setFocus(false);
+        else if (showSearch) {
+          w.patch({ query: "" });
+          setSearching(false);
+        }
+      }
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() === "s" && noteId) {
+          e.preventDefault();
+          void notes.save(noteId);
+        } else if (e.key.toLowerCase() === "f" && !writing) {
+          e.preventDefault();
+          if (start) main.current?.querySelector("input")?.focus();
+          else {
+            setSearching(true);
+            search.current?.focus();
+          }
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function openNote(id: string) {
+    w.open({ kind: "note", id });
+  }
+  const saveButton = noteId && (
+    <button
+      className={"nx-save " + status}
+      aria-live="polite"
+      disabled={!status || status === "saving" || status === "saved"}
+      onClick={() => void notes.save(noteId)}
+    >
+      {status === "failed"
+        ? "Retry"
+        : status === "saving"
+          ? "Saving…"
+          : status === "unsaved"
+            ? "Save"
+            : "Saved"}
+    </button>
+  );
+  const focusButton = (
+    <button
+      title={focus ? "Exit focus mode" : "Focus mode"}
+      aria-label={focus ? "Exit focus mode" : "Focus mode"}
+      onClick={() => w.setFocus(!focus)}
+    >
+      {focus ? <Minimize /> : <Maximize />}
+    </button>
   );
 
-  const handleRefresh = useCallback(() => {
-    void notes.fetchNotes(notes.search);
-    void fetchNotebooks();
-  }, [notes, fetchNotebooks]);
+  const newButton = (
+    <button className="nx-primary" aria-label="New" title="New" onClick={() => show("new")}>
+      {mobile || focus ? (
+        <Plus />
+      ) : (
+        <>
+          New <ChevronDown />
+        </>
+      )}
+    </button>
+  );
+  const viewButton = (
+    <button
+      title={here.grid ? "List view" : "Grid view"}
+      aria-label={here.grid ? "List view" : "Grid view"}
+      onClick={toggleGrid}
+    >
+      {here.grid ? <List /> : <LayoutGrid />}
+    </button>
+  );
+  const findButton = (
+    <button
+      title="Search library (Alt+S)"
+      aria-label="Search library"
+      aria-keyshortcuts="Alt+s"
+      onClick={() => setGlobalSearch(true)}
+    >
+      <Search />
+    </button>
+  );
 
-  const exportMarkdown = useCallback(() => {
-    if (!notes.activeNote) return;
-    const content =
-      notes.activeNote.fileType === ".md"
-        ? notes.activeNote.markdownContent
-        : "(Raw JSON content not suitable for Markdown export)";
-    const blob = new Blob([content ?? ""], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${notes.activeNote.title || "Untitled"}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, [notes.activeNote]);
-
-  const exportPdf = useCallback(() => {
-    window.print();
-  }, []);
-
-  return (
-    <div className="flex h-screen overflow-hidden bg-bg text-text selection:bg-accent/20 selection:text-text">
-      <Sidebar
-        search={notes.search}
-        onSearchChange={notes.setSearch}
-        notebooks={notebooks}
-        activeNotebookId={activeNotebookId}
-        onSelectNotebook={setActiveNotebookId}
-        onCreateNotebook={createNotebook}
-        onRenameNotebook={renameNotebook}
-        onDeleteNotebook={handleDeleteNotebook}
-        onDownloadNotebookZip={handleDownloadZip}
-        onNotebookContextMenu={handleNotebookContextMenu}
-        onOpenNotebookActionsSheet={openFolderActionsSheet}
-        notes={notes.notes}
-        loadingNotes={notes.loading}
-        activeNoteId={notes.activeNote?.id ?? null}
-        onSelectNote={handleSelectNote}
-        onCreateNote={handleCreateNote}
-        onLogout={handleLogout}
-        onRefresh={handleRefresh}
-        onNoteContextMenu={handleNoteContextMenu}
-        onOpenNoteActionsSheet={openNoteActionsSheet}
-        onTogglePin={notes.togglePin}
-      />
-
-      <main
-        className={`flex-1 flex-col overflow-hidden bg-bg relative w-full ${
-          notes.activeNote ? "flex" : "hidden md:flex"
-        }`}
-      >
-        {notes.activeNote ? (
+  if (!w.ready)
+    return (
+      <main className="nx nx-loading">
+        {w.error ? (
           <>
-            <EditorHeader
-              notebookName={notes.activeNote.notebook?.name ?? "All Notes"}
-              noteTitle={notes.activeNote.title}
-              isEditing={isEditing}
-              onToggleEdit={() => setIsEditing((v) => !v)}
-              onClose={handleCloseWithConfirm}
-              autoSaveEnabled={notes.autoSaveEnabled}
-              onToggleAutoSave={(next) => {
-                notes.setAutoSaveEnabled(next);
+            <p role="alert">Could not open your library.</p>
+            <button
+              onClick={() => {
+                void notes.fetchNotes();
+                void folders.fetchNotebooks();
               }}
-              saveStatus={
-                notes.saving
-                  ? "saving"
-                  : notes.hasUnsavedChanges
-                    ? "unsaved"
-                    : "saved"
-              }
-              canManualSave={notes.hasUnsavedChanges && !notes.saving}
-              onManualSave={() => void notes.handleManualSave()}
-              onExportMarkdown={exportMarkdown}
-              onExportPdf={exportPdf}
-            />
-            <NoteEditor
-              note={notes.activeNote}
-              isEditing={isEditing}
-              onChangeTitle={(title) => {
-                notes.updateActiveNote((n) => ({ ...n, title }));
-                notes.autoSave(notes.activeNote!.id, "title", title);
-              }}
-              onChangeContent={(content) => {
-                notes.updateActiveNote((n) => ({ ...n, content }));
-                notes.autoSave(notes.activeNote!.id, "content", content);
-              }}
-              onChangeMarkdown={(md) => {
-                notes.updateActiveNote((n) => ({ ...n, markdownContent: md }));
-                notes.autoSave(
-                  notes.activeNote!.id,
-                  "markdownContent",
-                  md
-                );
-              }}
-              onChangeFileType={(ft) => {
-                notes.updateActiveNote((n) => ({ ...n, fileType: ft }));
-                notes.autoSave(notes.activeNote!.id, "fileType", ft);
-              }}
-              onTogglePin={() => {
-                if (!notes.activeNote) return;
-                const next = !notes.activeNote.pinned;
-                notes.updateActiveNote((n) => ({ ...n, pinned: next }));
-                notes.autoSave(notes.activeNote.id, "pinned", next);
-              }}
-              onChangeTags={(tags) => {
-                if (!notes.activeNote) return;
-                notes.updateActiveNote((n) => ({
-                  ...n,
-                  tags: tags.map((name) => ({ tag: { id: name, name } })),
-                }));
-                notes.autoSave(notes.activeNote.id, "tags", tags);
-              }}
-              onSelectBacklink={(id) => {
-                const target = notes.notes.find((n) => n.id === id);
-                if (target) {
-                  if (
-                    notes.hasUnsavedChanges &&
-                    !notes.autoSaveEnabled &&
-                    notes.activeNote
-                  ) {
-                    setConfirm({
-                      open: true,
-                      title: `Save changes to "${notes.activeNote.title}"?`,
-                      description:
-                        "You have unsaved changes. Do you want to save them before switching?",
-                      onConfirm: async () => {
-                        await notes.handleManualSave();
-                        notes.switchNote(target);
-                      },
-                    });
-                  } else {
-                    notes.switchNote(target);
-                  }
-                  setIsEditing(false);
-                }
-              }}
-              onWikiLinkClick={(title) => {
-                // Find the note by title (case-insensitive, strip extension)
-                const target = notes.notes.find(
-                  (n) =>
-                    normalizeNoteTitle(n.title).toLowerCase() ===
-                    title.toLowerCase()
-                );
-                if (!target) {
-                  toast.error(`Note "${title}" not found`);
-                  return;
-                }
-                if (
-                  notes.hasUnsavedChanges &&
-                  !notes.autoSaveEnabled &&
-                  notes.activeNote
-                ) {
-                  setConfirm({
-                    open: true,
-                    title: `Save changes to "${notes.activeNote.title}"?`,
-                    description:
-                      "You have unsaved changes. Do you want to save them before switching?",
-                    onConfirm: async () => {
-                      await notes.handleManualSave();
-                      notes.switchNote(target);
-                    },
-                  });
-                } else {
-                  notes.switchNote(target);
-                }
-                setIsEditing(false);
-              }}
-            />
+            >
+              Retry
+            </button>
           </>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 text-muted max-w-xs mx-auto text-center px-4">
-            <div className="w-12 h-12 rounded-xl bg-surface-hover/30 flex items-center justify-center mb-2">
-              <FilePlus size={22} strokeWidth={1.5} className="text-muted/80" />
-            </div>
-            <div>
-              <h2 className="text-[15px] font-medium text-text mb-1 tracking-tight">
-                Select a note
-              </h2>
-              <p className="text-[13px] text-muted mb-6">
-                Choose a note from the sidebar or create a new one.
-              </p>
-            </div>
-            <button
-              onClick={handleCreateNote}
-              className="px-4 py-2 rounded-md transition-all hover:bg-surface-hover text-text font-medium flex items-center gap-2 text-[13px]"
-            >
-              <FilePlus size={14} />
-              Create Note
-            </button>
-            <div className="w-8 h-[1px] bg-border/50 my-1"></div>
-            <button
-              onClick={handleDownloadAllNotes}
-              className="px-4 py-2 rounded-md transition-all hover:bg-surface-hover text-muted hover:text-text font-medium flex items-center gap-2 text-[13px]"
-            >
-              <Archive size={14} />
-              Download All Notes
-            </button>
-          </div>
+          <span role="status">Opening Library…</span>
         )}
       </main>
+    );
 
-      {ctxMenu && (
-        <ContextMenu
-          x={ctxMenu.x}
-          y={ctxMenu.y}
-          items={ctxMenu.items}
-          placement={ctxMenu.placement}
-          onClose={() => setCtxMenu(null)}
-        />
-      )}
-
-      <BottomSheet
-        isOpen={bottomSheet.open}
-        onClose={() => setBottomSheet((s) => ({ ...s, open: false }))}
-        title={bottomSheet.title}
-        items={bottomSheet.items}
-      />
-
-      <ConfirmDialog
-        isOpen={confirm.open}
-        onClose={() => setConfirm({ ...confirm, open: false })}
-        onConfirm={confirm.onConfirm}
-        title={confirm.title}
-        description={confirm.description}
-        destructive={confirm.destructive}
-        confirmLabel={confirm.confirmLabel ?? "Confirm"}
-      />
-
-      {templatesOpen && (
-        <TemplateManager
-          onClose={() => setTemplatesOpen(false)}
-          onSelectTemplate={(t) => {
-            void handleCreateFromTemplate(t);
-          }}
-        />
+  return (
+    <div className={"nx" + (focus ? " nx-focus" : "")}>
+      <div className="nx-shell" inert={w.busy}>
+        <a className="nx-skip" href="#content">
+          Skip to content
+        </a>
+        {!mobile && !focus && <Tabs w={w} />}
+        {!focus && !w.selecting && (
+          <header className="nx-tools">
+            {!mobile && !start && (
+              <button
+                className={sidebar ? "nx-active" : ""}
+                aria-expanded={sidebar}
+                aria-label={sidebar ? "Collapse sidebar" : "Expand sidebar"}
+                title={sidebar ? "Collapse sidebar" : "Expand sidebar"}
+                onClick={() => w.setPrefs({ ...prefs, collapsed: !prefs.collapsed })}
+              >
+                <PanelLeft />
+              </button>
+            )}
+            {(!mobile || w.canBack) && (
+              <button aria-label="Back" disabled={!w.canBack} onClick={w.back}>
+                <ChevronLeft />
+              </button>
+            )}
+            {!mobile && (
+              <button aria-label="Forward" disabled={!active.future.length} onClick={w.forward}>
+                <ChevronRight />
+              </button>
+            )}
+            {showSearch ? (
+              <label className="nx-search">
+                <Search size={16} />
+                <input
+                  type="search"
+                  ref={search}
+                  placeholder="Search by name"
+                  aria-label="Search by name"
+                  value={here.query}
+                  onChange={(e) => {
+                    setSearching(true);
+                    w.patch({ query: e.target.value });
+                  }}
+                />
+                <button
+                  aria-label="Close search"
+                  onClick={() => {
+                    w.patch({ query: "" });
+                    setSearching(false);
+                  }}
+                >
+                  <X />
+                </button>
+              </label>
+            ) : mobile ? (
+              <div className="nx-mobiletitle">
+                <h1>{title}</h1>
+                {place.kind === "library" && (
+                  <small>
+                    {folders.notebooks.length} folders · {notes.notes.length} notes
+                  </small>
+                )}
+              </div>
+            ) : (
+              <div className="nx-path">
+                <button {...target(w, library)}>
+                  <Home size={16} />
+                  Library
+                </button>
+                {writing && folder && (
+                  <>
+                    <ChevronRight />
+                    <button {...target(w, { kind: "folder", id: folder.id })}>{folder.name}</button>
+                  </>
+                )}
+                {!start && place.kind !== "library" && (
+                  <>
+                    <ChevronRight />
+                    <h1>{title}</h1>
+                  </>
+                )}
+              </div>
+            )}
+            {(!showSearch || !mobile) && findButton}
+            {(!writing || sidebar) && viewButton}
+            {newButton}
+            {writing ? (
+              <>
+                {saveButton}
+                {!mobile && item && (
+                  <button
+                    aria-label={item.pinned ? "Unpin note" : "Pin note"}
+                    aria-pressed={item.pinned}
+                    onClick={() => void notes.togglePin(item)}
+                  >
+                    <Pin />
+                  </button>
+                )}
+                {entry && legacy === null && (
+                  <button
+                    title={here.editing ? "Read" : "Edit"}
+                    aria-label={here.editing ? "Read" : "Edit"}
+                    onClick={() => w.patch({ editing: !here.editing })}
+                  >
+                    {here.editing ? <Eye /> : <Pencil />}
+                    {!mobile && (here.editing ? "Read" : "Edit")}
+                  </button>
+                )}
+                {!mobile && focusButton}
+                <button aria-label="Note actions" onClick={() => item && show(item)}>
+                  <Ellipsis />
+                </button>
+              </>
+            ) : mobile ? (
+              <button aria-label="More options" onClick={() => setContext(true)}>
+                <EllipsisVertical />
+              </button>
+            ) : (
+              !sidebar &&
+              !showSearch && (
+                <button aria-label="Settings" onClick={w.openSettings}>
+                  <Settings />
+                </button>
+              )
+            )}
+          </header>
+        )}
+        {focus && (
+          <div className="nx-exit">
+            {newButton}
+            {status !== "saved" && saveButton}
+            {focusButton}
+          </div>
+        )}
+        {!w.selecting && <RecoveryNotice w={w} />}
+        <div className="nx-body">
+          {sidebar && <SidePanel w={w} actions={show} settings={w.openSettings} />}
+          <main
+            id="content"
+            tabIndex={-1}
+            aria-label={title}
+            ref={main}
+            onContextMenu={(e) => {
+              if (w.selecting || e.defaultPrevented || (e.target as Element).closest("dialog")) return;
+              e.preventDefault();
+              setContext(true);
+            }}
+          >
+            {!writing ? (
+              <Explorer key={key} w={w} actions={show} />
+            ) : entry && noteId ? (
+              <NoteEditor
+                key={key}
+                note={entry.note}
+                position={here.position}
+                legacy={legacy}
+                isEditing={legacy === null && here.editing}
+                livePreview={here.preview}
+                canPreview={!mobile && !focus}
+                togglePreview={() => w.patch({ preview: !here.preview })}
+                onChangeTitle={(title) => notes.edit(noteId, { title })}
+                onChangeMarkdown={(markdownContent) => notes.edit(noteId, { markdownContent })}
+                onTogglePin={() => item && void notes.togglePin(item)}
+                onSelectBacklink={openNote}
+                onWikiLinkClick={(name) => {
+                  const match = notes.notes.find(
+                    (n) => displayName(n.title).toLowerCase() === displayName(name).toLowerCase(),
+                  );
+                  if (match) openNote(match.id);
+                  else toast.error("Note not found");
+                }}
+              />
+            ) : noteId && notes.openErrors[noteId] ? (
+              <div className="nx-empty" role="alert">
+                Could not open note.
+                <button onClick={() => void notes.loadNote(noteId)}>Retry</button>
+              </div>
+            ) : (
+              <p className="nx-empty">Opening note…</p>
+            )}
+          </main>
+        </div>
+        {mobile && !writing && !w.selecting && <Places w={w} />}
+        {!mobile && !writing && (
+          <footer>
+            {folders.notebooks.length} folders · {notes.notes.length} notes
+          </footer>
+        )}
+      </div>
+      {menu && <Actions w={w} menu={menu} show={show} create={create} />}
+      {globalSearch && <NameSearch w={w} close={() => setGlobalSearch(false)} />}
+      {context && (
+        <Dialog title={title} cancel={() => setContext(false)}>
+          {mobile && !writing && (
+            <button
+              onClick={() => {
+                setContext(false);
+                w.setPicked([]);
+              }}
+            >
+              <ListChecks />
+              Select items
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setContext(false);
+              create();
+            }}
+          >
+            <Plus />
+            New note
+          </button>
+          <button
+            onClick={() => {
+              setContext(false);
+              show("folder");
+            }}
+          >
+            <Plus />
+            New folder
+          </button>
+          <button
+            onClick={() => {
+              setContext(false);
+              setGlobalSearch(true);
+            }}
+          >
+            <Search />
+            Search library
+          </button>
+          {(!writing || sidebar) && (
+            <button
+              onClick={() => {
+                setContext(false);
+                toggleGrid();
+              }}
+            >
+              {here.grid ? <List /> : <LayoutGrid />}
+              {here.grid ? "List view" : "Grid view"}
+            </button>
+          )}
+          {!writing && !start && (
+            <button
+              onClick={() => {
+                setContext(false);
+                setSearching(true);
+              }}
+            >
+              <Search />
+              Filter this view
+            </button>
+          )}
+          {item && (
+            <button
+              onClick={() => {
+                setContext(false);
+                show(item);
+              }}
+            >
+              <Ellipsis />
+              Note actions
+            </button>
+          )}
+          {!mobile && (
+            <button
+              onClick={() => {
+                setContext(false);
+                w.open({ kind: "start" }, true);
+              }}
+            >
+              <Plus />
+              New tab
+            </button>
+          )}
+          {!mobile && !!w.state.closed?.length && (
+            <button
+              onClick={() => {
+                setContext(false);
+                w.reopenTab();
+              }}
+            >
+              Reopen closed tab
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setContext(false);
+              w.openSettings();
+            }}
+          >
+            <Settings />
+            Settings
+          </button>
+        </Dialog>
       )}
     </div>
   );

@@ -53,34 +53,23 @@ DATABASE_URL="postgres://new_provider_db_url..."
 DIRECT_URL="postgres://new_provider_db_url..."
 ```
 
-### Step 4: Sync Your Schema Structure
+### Step 4. Check the destination
 
-Before copying data over, make sure your new database has the exact table structures that Prisma expects.
+Use a new, empty database for the restore. Make sure the dump includes both the schema and data. This repository has no baseline migration history. Running Prisma schema sync against an existing database could remove legacy tables. Keep the original database and backup intact.
 
-Run your Prisma migrations against the new database:
-```bash
-npm run db:migrate
-# or
-npx prisma migrate deploy
-```
+### Step 5. Restore into the empty destination
 
-### Step 5: Restore Data to the New Database
-
-Finally, put your dumped data into the new provider. Use the `pg_restore` command with the new connection URL:
+Use a PostgreSQL service profile with credentials stored outside the repository. Confirm it points to the new database before running the restore.
 
 ```bash
-pg_restore -d "postgres://[NEW_USER]:[NEW_PASSWORD]@[NEW_PROVIDER_HOST]/[NEW_DB_NAME]?sslmode=require" nexus_backup.dump
+pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname=service=nexus_restore nexus_backup.dump
 ```
 
-*(Depending on the provider and configurations, you might need to drop tables first if the migration created them. In that case, add the `--clean` flag to the pg_restore command).*
+## Verification
 
----
-
-## ✅ Verification
-
-1. Run `npm run db:studio` locally to visually verify that all your Notes, Notebooks, and Tags appear in the new database.
-2. Test local functionality: `npm run dev`. Verify you can save and edit a note.
-3. Once verified, update your **Production Environment Variables** (e.g., in the Vercel Dashboard) with the new `DATABASE_URL` and redeploy.
+1. Compare schema, relations and counts for notes and notebooks. Check that any existing legacy tables and JSON content survived the restore.
+2. Test login, editing, recovery and downloads against a separate disposable test instance.
+3. After review, switch both production connection variables together. Keep the previous configuration available for rollback.
 
 ## ⚠️ Notes on Specific Providers
 * **Supabase**: If you move to Supabase, they use connection pooling for Next.js serverless functions. Ensure your `DATABASE_URL` points to the connection pooler port (often `6543`) and your `DIRECT_URL` (in `.env`) points to the direct session port (`5432`). 

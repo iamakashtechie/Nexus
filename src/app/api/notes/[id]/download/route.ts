@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { attachmentHeader } from "@/lib/backup";
 import { prisma } from "@/lib/db";
 import { buildNoteDownloadBody, buildNoteDownloadName } from "@/lib/backup";
 
@@ -12,10 +13,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     const note = await prisma.note.findUnique({ where: { id } });
 
     if (!note) {
-      return NextResponse.json(
-        { success: false, error: "Note not found" },
-        { status: 404 }
-      );
+      return NextResponse.json({ success: false, error: "Note not found" }, { status: 404 });
     }
 
     const fileName = buildNoteDownloadName({
@@ -35,14 +33,11 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       status: 200,
       headers: {
         "Content-Type": "application/octet-stream; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Content-Disposition": attachmentHeader(fileName),
         "Cache-Control": "no-store",
       },
     });
   } catch {
-    return NextResponse.json(
-      { success: false, error: "Failed to download note" },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, error: "Failed to download note" }, { status: 500 });
   }
 }

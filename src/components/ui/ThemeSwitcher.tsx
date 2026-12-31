@@ -7,13 +7,13 @@ export function ThemeSwitcher() {
 
   return (
     <div className="flex flex-col md:flex-row md:items-center gap-0.5 md:gap-1.5">
-      <span className="text-[10px] md:text-xs font-semibold md:font-medium text-muted/60 uppercase md:normal-case tracking-wider md:tracking-normal px-2 md:px-0">Theme:</span>
+      <span className="text-[10px] md:text-xs font-semibold md:font-medium text-muted uppercase md:normal-case tracking-wider md:tracking-normal px-2 md:px-0">Theme</span>
       <div className="relative group">
         <select
           value={theme}
-          onChange={(e) => setTheme(e.target.value as any)}
+          onChange={(e) => setTheme(e.target.value as typeof theme)}
           className="text-xs appearance-none outline-none bg-transparent hover:bg-surface-hover text-muted hover:text-text px-2 py-1.5 rounded-md transition-colors cursor-pointer pr-5 font-medium"
-          title="Select Theme"
+          aria-label="Theme" title="Select Theme"
         >
           <option value="system">System</option>
           <option value="light">Light</option>

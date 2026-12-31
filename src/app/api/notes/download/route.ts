@@ -1,28 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { buildNoteDownloadBody, buildNoteDownloadName } from "@/lib/backup";
+import { buildNoteDownloadBody, buildNoteDownloadName, sanitizeFileSegment } from "@/lib/backup";
 import { createZip } from "@/lib/zip";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: NextRequest) {
+export function GET() {
+  return archive();
+}
+
+// A selection must never fall back to a full-library export.
+export async function POST(req: NextRequest) {
+  const selection = z
+    .array(z.string().min(1).max(128))
+    .min(1)
+    .max(10000)
+    .safeParse(await req.json().catch(() => null));
+  if (!selection.success) return NextResponse.json({ error: "Invalid note selection" }, { status: 400 });
+  return archive([...new Set(selection.data)]);
+}
+
+async function archive(ids?: string[]) {
   try {
     const notes = await prisma.note.findMany({
+      where: ids ? { id: { in: ids } } : undefined,
       include: {
         notebook: true,
       },
       orderBy: { updatedAt: "desc" },
     });
 
-    const usedNames = new Map<string, number>();
+    if (ids && notes.length !== ids.length)
+      return NextResponse.json({ error: "Selection changed" }, { status: 409 });
+    const usedNames = new Set<string>();
     const zipEntries = notes.map((note) => {
       const noteRecord = note as Record<string, unknown>;
-      const fileType =
-        typeof noteRecord.fileType === "string" ? noteRecord.fileType : null;
+      const fileType = typeof noteRecord.fileType === "string" ? noteRecord.fileType : null;
       const markdownContent =
-        typeof noteRecord.markdownContent === "string"
-          ? noteRecord.markdownContent
-          : null;
+        typeof noteRecord.markdownContent === "string" ? noteRecord.markdownContent : null;
       const baseName = buildNoteDownloadName({
         title: note.title,
         fileType,
@@ -30,20 +46,15 @@ export async function GET(_req: NextRequest) {
         markdownContent,
       });
 
-      const directoryPath = note.notebook ? `${note.notebook.name}/` : "";
+      const directoryPath = note.notebook ? `${sanitizeFileSegment(note.notebook.name, "Folder")}/` : "";
       const fullPathBase = `${directoryPath}${baseName}`;
 
-      const seen = usedNames.get(fullPathBase) ?? 0;
-      usedNames.set(fullPathBase, seen + 1);
-
-      const extMatch = baseName.match(/(\.[^.]+)$/u);
-      const ext = extMatch?.[1] ?? "";
+      const ext = baseName.match(/(\.[^.]+)$/u)?.[1] ?? "";
       const stem = ext ? baseName.slice(0, -ext.length) : baseName;
-      
-      const entryName =
-        seen === 0
-          ? fullPathBase
-          : `${directoryPath}${stem}-${seen + 1}${ext}`;
+      let entryName = fullPathBase;
+      for (let suffix = 2; usedNames.has(entryName); suffix++)
+        entryName = `${directoryPath}${stem}-${suffix}${ext}`;
+      usedNames.add(entryName);
 
       return {
         name: entryName,
@@ -53,7 +64,7 @@ export async function GET(_req: NextRequest) {
             fileType,
             content: note.content,
             markdownContent,
-          })
+          }),
         ),
       };
     });
@@ -61,9 +72,9 @@ export async function GET(_req: NextRequest) {
     const zip = createZip(zipEntries);
     const zipBody = new Uint8Array(zip.length);
     zipBody.set(zip);
-    
-    const dateStr = new Date().toISOString().split('T')[0];
-    const zipName = `nexus-backup-${dateStr}.zip`;
+
+    const dateStr = new Date().toISOString().split("T")[0];
+    const zipName = ids ? "nexus-selection.zip" : `nexus-backup-${dateStr}.zip`;
 
     return new NextResponse(new Blob([zipBody], { type: "application/zip" }), {
       status: 200,
@@ -74,9 +85,6 @@ export async function GET(_req: NextRequest) {
       },
     });
   } catch {
-    return NextResponse.json(
-      { success: false, error: "Failed to download backup" },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, error: "Failed to download backup" }, { status: 500 });
   }
 }

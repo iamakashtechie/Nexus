@@ -36,13 +36,10 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
 
-    // Unassign all notes from this notebook first
-    await prisma.note.updateMany({
-      where: { notebookId: id },
-      data: { notebookId: null },
-    });
-
-    await prisma.notebook.delete({ where: { id } });
+    await prisma.$transaction([
+      prisma.note.updateMany({ where: { notebookId: id }, data: { notebookId: null } }),
+      prisma.notebook.delete({ where: { id } }),
+    ]);
     return NextResponse.json({ success: true, data: null });
   } catch {
     return NextResponse.json(

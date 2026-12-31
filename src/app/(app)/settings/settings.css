@@ -1,0 +1,232 @@
+.nx-preferences {
+  overflow: auto;
+  font-size: 15px;
+  --gutter: clamp(16px, 4vw, 36px);
+}
+.nx-preferences > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding-top: env(safe-area-inset-top);
+}
+.nx-preferences > header > div,
+.nx-preferences main {
+  margin: auto;
+  width: min(100%, 790px);
+  padding-inline: var(--gutter);
+}
+.nx-preferences > header > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 64px;
+}
+.nx-preferences > header button {
+  display: grid;
+  place-items: center;
+  height: 48px;
+  width: 48px;
+  margin-left: -12px;
+  border-radius: 50%;
+}
+.nx-preferences h1 {
+  font-size: 22px;
+  font-weight: 620;
+}
+.nx-preferences main {
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
+}
+.nx-preferences :is(h2, legend) {
+  font-weight: 600;
+  color: var(--blue);
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.nx-preferences main > * {
+  margin-top: 26px;
+  min-width: 0;
+}
+.nx-schemes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(6px, 2vw, 16px);
+}
+.nx-schemes label {
+  position: relative;
+  cursor: pointer;
+  min-width: 0;
+}
+.nx-schemes input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.nx-schemes label span:last-child {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  margin-top: 7px;
+  font-size: clamp(12px, 3.4vw, 14px);
+}
+.nx-schemes label:has(:checked) {
+  color: var(--blue);
+  font-weight: 600;
+}
+.nx-swatch {
+  --canvas: #f9fafc;
+  --rail-color: #dfe6ef;
+  --marker: #337bce;
+  display: grid;
+  gap: 7%;
+  align-content: center;
+  padding-left: 37%;
+  aspect-ratio: 1.85;
+  width: 100%;
+  min-height: 48px;
+  background: linear-gradient(90deg, var(--rail-color) 27%, var(--canvas) 27%);
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px #80808055;
+}
+[data-theme="dark"] .nx-swatch {
+  --canvas: #24262a;
+  --rail-color: #14161a;
+  --marker: #78b7fa;
+}
+[data-theme="claude"] .nx-swatch {
+  --canvas: #382f29;
+  --rail-color: #241e1a;
+  --marker: #f19d73;
+}
+[data-theme="system"] .nx-swatch {
+  background: linear-gradient(115deg, #e0e6ef 50%, #25282f 50%);
+}
+.nx-swatch i {
+  height: clamp(3px, 0.7vw, 6px);
+  width: 78%;
+  border-radius: 8px;
+  background: #8993a4a6;
+}
+.nx-swatch i:first-child {
+  background: var(--marker);
+  width: 44%;
+}
+.nx-swatch i:last-child {
+  width: 60%;
+}
+.nx-schemes input:checked + span {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.nx-schemes input:focus-visible + span {
+  outline: 3px double var(--text);
+  outline-offset: 3px;
+}
+.nx-preferences main section > div {
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.nx-preferences main section :is(label, button, a, p) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  width: 100%;
+  min-height: 56px;
+  padding: 14px 18px;
+  cursor: pointer;
+}
+.nx-preferences main section :is(label, button, a, p) + * {
+  border-top: 1px solid var(--line);
+}
+.nx-preferences main section svg {
+  width: 21px;
+  height: 21px;
+}
+.nx-preferences main :is(.lucide-chevron-right, .lucide-external-link) {
+  margin-left: auto;
+  color: var(--hint);
+  width: 17px;
+}
+.nx-preferences main section label span {
+  flex: 1;
+}
+.nx-preferences main small {
+  display: block;
+  color: var(--hint);
+  font-size: 13px;
+  margin-top: 3px;
+  max-width: 50ch;
+}
+.nx-preferences main .nx-guide-note {
+  margin-bottom: 12px;
+  max-width: 70ch;
+}
+.nx-preferences main input[type="checkbox"] {
+  appearance: none;
+  width: 44px;
+  height: 26px;
+  flex: none;
+  background: var(--hint);
+  padding: 3px;
+  border-radius: 18px;
+  cursor: pointer;
+}
+.nx-preferences main input[type="checkbox"]::after {
+  content: "";
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: var(--bg);
+  border-radius: 50%;
+}
+.nx-preferences main input:checked {
+  background: var(--blue);
+}
+.nx-preferences main input:checked::after {
+  margin-left: auto;
+}
+.nx-preferences main input[type="checkbox"]:focus-visible {
+  outline-offset: 3px;
+}
+.nx-preferences main select {
+  max-width: 100%;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 14px;
+}
+@media (hover: hover) {
+  .nx-preferences :is(main, header) :is(button, a):hover {
+    background: var(--surface-hover);
+  }
+}
+@media (max-width: 600px) {
+  .nx-preferences main section :is(label, button, a, p) {
+    gap: 10px;
+    padding: 13px;
+  }
+  .nx-preferences .nx-startup {
+    flex-wrap: wrap;
+  }
+  .nx-preferences main select {
+    width: 100%;
+    min-height: 46px;
+    font-size: 16px;
+  }
+  .nx-preferences main > * {
+    margin-top: 20px;
+  }
+}
+@media (forced-colors: active) {
+  .nx-preferences main input[type="checkbox"] {
+    appearance: auto;
+  }
+}

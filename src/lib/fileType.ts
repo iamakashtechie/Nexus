@@ -50,3 +50,10 @@ export function normalizeNoteTitle(
 
   return `${base}${fileType}`;
 }
+
+// A rename is not a format conversion. Keep a typed suffix as part of the name.
+export function titleForType(title: string, fileType: string): string {
+  const suffix = normalizeFileType(fileType);
+  const base = title.trim() || DEFAULT_BASE_NAME;
+  return base.toLowerCase().endsWith(suffix) ? base : base + suffix;
+}

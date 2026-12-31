@@ -10,10 +10,10 @@ export const createNoteSchema = z.object({
   fileType: z.string().regex(/^\.[a-z0-9][a-z0-9+\-]*$/i).optional(),
   markdownContent: z.string().optional(),
   notebookId: z.string().cuid().optional(),
-  tags: z.array(z.string().max(50)).optional(),
 });
 
 export const updateNoteSchema = createNoteSchema.partial().extend({
+  notebookId: z.string().cuid().nullable().optional(),
   pinned: z.boolean().optional(),
 });
 

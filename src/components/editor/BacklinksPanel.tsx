@@ -4,24 +4,26 @@ import { useEffect, useState } from "react";
 import { Link2, ExternalLink, Loader2 } from "lucide-react";
 import { useApi } from "@/hooks/useApi";
 import { normalizeNoteTitle } from "@/lib/fileType";
-import type { NoteWithTags } from "@/types";
+import type { NoteWithNotebook } from "@/types";
+
+type Link = Pick<NoteWithNotebook, "id" | "title">;
 
 type BacklinksResponse = {
   success: boolean;
-  data: NoteWithTags[];
+  data: Link[];
 };
 
 type BacklinksPanelProps = {
-  activeNote: NoteWithTags | null;
+  activeNote: NoteWithNotebook | null;
   onSelect: (id: string) => void;
 };
 
 export function BacklinksPanel({ activeNote, onSelect }: BacklinksPanelProps) {
   const { apiFetch } = useApi();
-  const [backlinks, setBacklinks] = useState<NoteWithTags[]>([]);
-  const [outgoing, setOutgoing] = useState<NoteWithTags[]>([]);
+  const [backlinks, setBacklinks] = useState<Link[]>([]);
+  const [outgoing, setOutgoing] = useState<Link[]>([]);
   const [loading, setLoading] = useState(false);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     if (!activeNote) {
@@ -30,11 +32,12 @@ export function BacklinksPanel({ activeNote, onSelect }: BacklinksPanelProps) {
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     const load = async () => {
       setLoading(true);
       try {
         const res = await apiFetch<BacklinksResponse>(
-          `/api/notes/${activeNote.id}/backlinks`
+          `/api/notes/${activeNote.id}/backlinks`, { signal: controller.signal }
         );
         if (cancelled) return;
         if (res.success) {
@@ -42,7 +45,7 @@ export function BacklinksPanel({ activeNote, onSelect }: BacklinksPanelProps) {
           const links = extractOutgoingLinks(activeNote);
           if (links.length > 0) {
             const r2 = await apiFetch<BacklinksResponse>(
-              `/api/notes?titles=${encodeURIComponent(links.join(","))}`
+              `/api/notes?titles=${encodeURIComponent(links.join(","))}`, { signal: controller.signal }
             );
             if (!cancelled && r2.success) setOutgoing(r2.data);
           } else {
@@ -55,8 +58,10 @@ export function BacklinksPanel({ activeNote, onSelect }: BacklinksPanelProps) {
         if (!cancelled) setLoading(false);
       }
     };
-    void load();
+    const timer = setTimeout(load, 450);
     return () => {
+      controller.abort();
+      clearTimeout(timer);
       cancelled = true;
     };
   }, [activeNote, apiFetch]);
@@ -72,12 +77,13 @@ export function BacklinksPanel({ activeNote, onSelect }: BacklinksPanelProps) {
     >
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-muted font-semibold w-full"
       >
         <Link2 size={11} />
         Links
-        <span className="text-muted/60 normal-case font-normal tracking-normal">
+        <span className="text-muted normal-case font-normal tracking-normal">
           {loading ? (
             <Loader2 size={11} className="inline animate-spin" />
           ) : (
@@ -113,16 +119,16 @@ function Section({
 }: {
   label: string;
   empty: string;
-  notes: NoteWithTags[];
+  notes: Link[];
   onSelect: (id: string) => void;
 }) {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wider text-muted/70 mb-1.5">
+      <div className="text-[10px] uppercase tracking-wider text-muted mb-1.5">
         {label}
       </div>
       {notes.length === 0 ? (
-        <p className="text-[11px] text-muted/60 italic">{empty}</p>
+        <p className="text-[11px] text-muted italic">{empty}</p>
       ) : (
         <ul className="space-y-1">
           {notes.map((n) => (
@@ -130,7 +136,7 @@ function Section({
               <button
                 type="button"
                 onClick={() => onSelect(n.id)}
-                className="flex items-center gap-1.5 text-[12px] text-text/80 hover:text-text hover:underline w-full text-left truncate"
+                className="flex min-h-11 md:min-h-7 items-center gap-1.5 text-[12px] text-text/80 hover:text-text hover:underline w-full text-left truncate"
               >
                 <ExternalLink size={10} className="text-muted shrink-0" />
                 <span className="truncate">{normalizeNoteTitle(n.title)}</span>
@@ -143,7 +149,7 @@ function Section({
   );
 }
 
-function extractOutgoingLinks(note: NoteWithTags): string[] {
+function extractOutgoingLinks(note: NoteWithNotebook): string[] {
   const titles = new Set<string>();
   const md = note.markdownContent ?? "";
   const re = /\[\[([^\]\n]+)\]\]/g;

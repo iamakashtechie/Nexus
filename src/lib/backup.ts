@@ -1,3 +1,4 @@
+import { readableText } from "@/lib/legacyNote";
 import { detectFileTypeFromTitle, normalizeFileType } from "@/lib/fileType";
 
 const INVALID_FILE_CHARS = /[<>:"/\\|?*\x00-\x1F]/g;
@@ -9,27 +10,7 @@ type DownloadableNote = {
   markdownContent?: string | null;
 };
 
-function extractTextFromRichContent(node: unknown): string {
-  if (typeof node === "string") return node;
-  if (typeof node === "number" || typeof node === "boolean") return String(node);
-  if (Array.isArray(node)) return node.map(extractTextFromRichContent).join("\n");
-  if (!node || typeof node !== "object") return "";
-
-  const data = node as { type?: string; text?: string; content?: unknown[] };
-  const children = Array.isArray(data.content) ? data.content : [];
-
-  if (data.type === "text") return data.text ?? "";
-
-  const childText = children.map(extractTextFromRichContent).join("");
-
-  if (["paragraph", "heading", "codeBlock", "blockquote", "listItem"].includes(data.type ?? "")) {
-    return `${childText}\n`;
-  }
-
-  return childText;
-}
-
-function sanitizeFileSegment(value: string, fallback: string): string {
+export function sanitizeFileSegment(value: string, fallback: string): string {
   const sanitized = value
     .replace(INVALID_FILE_CHARS, "_")
     .replace(/\s+/g, " ")
@@ -54,12 +35,13 @@ export function buildNotebookZipName(notebookName: string): string {
 }
 
 export function buildNoteDownloadBody(note: DownloadableNote): string {
-  if (typeof note.markdownContent === "string" && note.markdownContent.trim().length > 0) {
-    return note.markdownContent;
-  }
+  return readableText(note);
+}
 
-  const plainText = extractTextFromRichContent(note.content).trim();
-  if (plainText.length > 0) return plainText;
-
-  return "";
+// HTTP headers need an ASCII fallback even when the note title is Unicode.
+export function attachmentHeader(filename: string) {
+  const safe = filename.replace(INVALID_FILE_CHARS, "_");
+  const ascii = safe.replace(/[^ -~]/g, "_");
+  const encoded = encodeURIComponent(safe).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16));
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }

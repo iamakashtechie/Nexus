@@ -4,10 +4,12 @@ import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ui/ThemeProvider";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
+import { ContextMenuPolicy } from "@/components/ContextMenuPolicy";
 import { Toaster } from "@/components/ui/Toaster";
 
 export const viewport: Viewport = {
   themeColor: "#0a0a0a",
+  interactiveWidget: "resizes-content",
 };
 
 export const metadata: Metadata = {
@@ -38,6 +40,7 @@ export default function RootLayout({
         />
       </head>
       <body className={`${GeistSans.variable} ${GeistMono.variable} antialiased`} suppressHydrationWarning>
+        <ContextMenuPolicy />
         <ServiceWorkerRegistrar />
         <ThemeProvider>
           {children}

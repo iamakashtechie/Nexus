@@ -34,3 +34,10 @@ yarn-error.log*
 *.dump
 *.sql
 backups/
+
+# Local editor state and generated outputs
+.codex-attachments/
+.vscode/
+*.tsbuildinfo
+.env.*
+!.env.example

@@ -1,9 +1,16 @@
-import type { Note, Notebook, Tag } from "@prisma/client";
+import type { Note, Notebook } from "@prisma/client";
 
-export type NoteWithTags = Note & {
+export type NoteListItem = Pick<
+  Note,
+  "id" | "title" | "fileType" | "pinned" | "createdAt" | "updatedAt" | "notebookId"
+> & {
+  notebook: Pick<Notebook, "id" | "name"> | null;
+  pending?: boolean;
+};
+
+export type NoteWithNotebook = Note & {
   fileType?: string;
   markdownContent?: string | null;
-  tags: Array<{ tag: Tag }>;
   notebook: Notebook | null;
 };
 
@@ -27,9 +34,9 @@ export type CreateNoteInput = {
   fileType?: string;
   markdownContent?: string;
   notebookId?: string;
-  tags?: string[];
 };
 
-export type UpdateNoteInput = Partial<CreateNoteInput> & {
+export type UpdateNoteInput = Partial<Omit<CreateNoteInput, "notebookId">> & {
+  notebookId?: string | null;
   pinned?: boolean;
 };

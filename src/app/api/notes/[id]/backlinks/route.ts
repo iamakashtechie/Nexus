@@ -24,10 +24,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
     const candidates = await prisma.note.findMany({
       where: { NOT: { id } },
-      include: {
-        tags: { include: { tag: true } },
-        notebook: true,
-      },
+      select: { id: true, title: true, markdownContent: true, content: true },
     });
 
     const backlinks: typeof candidates = [];
@@ -48,7 +45,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       if (hits) backlinks.push(candidate);
     }
 
-    return NextResponse.json({ success: true, data: backlinks });
+    return NextResponse.json({ success: true, data: backlinks.map(({ id, title }) => ({ id, title })) });
   } catch (error) {
     console.error("[GET /api/notes/:id/backlinks]", error);
     return NextResponse.json(

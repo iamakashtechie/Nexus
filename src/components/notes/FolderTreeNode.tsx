@@ -116,7 +116,7 @@ export function FolderTreeNode({
           isActive
             ? "bg-surface-hover/80 text-text font-medium"
             : "text-muted hover:bg-surface-hover/50 hover:text-text"
-        }`}
+        } ${notebook.pending ? "opacity-60" : ""}`}
       >
         <span className="flex items-center gap-[5px] truncate min-w-0">
           <ChevronRight
@@ -132,6 +132,9 @@ export function FolderTreeNode({
             <Folder size={15} className="shrink-0" />
           )}
           <span className="truncate">{notebook.name}</span>
+          {notebook.pending && (
+            <span className="text-[10px] text-muted/60">Saving…</span>
+          )}
         </span>
 
         <div className="flex items-center gap-1 shrink-0">

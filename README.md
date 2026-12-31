@@ -1,159 +1,67 @@
 # Nexus
 
-Your personal knowledge base. Minimal, private, self-hosted.
+Nexus is a private, single-user Markdown notebook built with Next.js 16, React, TypeScript, Tailwind CSS and Prisma for PostgreSQL.
 
-Built with Next.js 14, TypeScript, Tailwind CSS, TipTap, Prisma, and Neon PostgreSQL.
+## Using Nexus
 
----
+- **Library** shows folders and unfiled notes. Switch to All notes to include filed notes. Browse in a list or grid and search by name across the library.
+- **Desktop** supports tabs, a collapsible sidebar and full-width writing. Click to select, double-click to open, or focus a row and press Enter. Use Ctrl/Cmd, Shift or drag selection for multiple items.
+- **Phone** opens one view at a time. Tap to open, hold to select, or choose Select items in More options. Back dismisses an open sheet or selection before navigating.
+- **Writing** supports a Markdown toolbar, preview, heading outline, Mermaid diagrams, code highlighting, in-note search, wiki links such as `[[Project notes]]` and backlinks. A legacy document whose text exists only in rich-text JSON opens as a read-only text preview. The stored JSON stays intact.
+- **Settings** offers System, Light, Dark and Claude themes, desktop startup options, session auto-save, local draft recovery, refresh, ZIP download and logout.
 
-## Features
+| Action | Keyboard |
+| --- | --- |
+| Search library names | Alt+S |
+| New tab, close tab, reopen last closed tab | Alt+T, Alt+W, Alt+Shift+T |
+| Back while browsing | Backspace |
+| Save current note | Ctrl/Cmd+S |
+| Context actions | Shift+F10 |
 
-- 📱 **Mobile-First & PWA**: Fully functional Progressive Web App with optimized mobile UI, right-side navigation, and bottom sheet actions.
-- 🔒 **Secure Auth**: Hashed password authentication with robust rate-limiting and security measures.
-- 📝 **Dual Editor Modes**: Support for standard Markdown and rich-text editing (TipTap) with unsaved changes protection.
-- 📤 **Advanced Export**: Export notes in Markdown, PDF, or batch ZIP format.
-- ☁️ **Cloud Native**: PostgreSQL on Neon DB with auto-deployment to Vercel.
-- ⚡ **Smart Routing**: Edge-compatible middleware with automatic root redirects.
+Folders have a single level. Deleting a folder moves its remaining notes to Unfiled. Deleting a note is permanent. Local draft recovery can retain unsaved text in this browser after logout. Disable it on shared devices. It does not synchronize edits between devices.
 
----
+## Local setup
 
-## Stack
+Use Node.js and npm. The checks below were run with Node 26. Install from the lockfile, then create a local configuration if needed.
 
-| Layer       | Technology                        |
-|-------------|-----------------------------------|
-| Framework   | Next.js 14 (App Router)           |
-| Language    | TypeScript                        |
-| Styling     | Tailwind CSS + CSS variables      |
-| Editor      | TipTap (Markdown + rich text)     |
-| Diagrams    | Mermaid.js                        |
-| Highlighting| Shiki                             |
-| Auth        | JWT + single env passphrase       |
-| ORM         | Prisma                            |
-| Database    | Neon PostgreSQL (free)            |
-| Hosting     | Vercel (free)                     |
-| Testing     | Vitest + Playwright               |
-| CI/CD       | GitHub Actions                    |
-
----
-
-## Local Setup
-
-### 1. Clone and install
-
-```bash
-git clone https://github.com/yourusername/nexus
-cd nexus
-npm install
+```sh
+npm ci
+test -f .env.local || cp .env.example .env.local
 ```
 
-### 2. Set up environment variables
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Runtime PostgreSQL connection, typically pooled on Neon |
+| `DIRECT_URL` | Direct connection to the same database and branch for Prisma tooling |
+| `APP_PASSWORD_HASH` | bcrypt hash of the sign-in passphrase |
+| `JWT_SECRET` | Private, randomly generated session signing secret |
 
-```bash
-cp .env.example .env.local
-```
+Keep secrets outside Git. Escape dollar signs in a bcrypt value when using Next.js environment files. Use the raw hash in the hosting dashboard.
 
-Fill in `.env.local`:
-- `DATABASE_URL` — your Neon connection string from https://console.neon.tech
-- `APP_PASSWORD_HASH` — bcrypt hash of your login passphrase, generate with:
-  ```bash
-  node -e "const bcrypt=require('bcryptjs'); const h=bcrypt.hashSync('your-long-secret-passphrase-here',12); console.log(h.replace(/\$/g,'\\$'))"
-  ```
-  This command already prints an `.env`-safe value (with `\$` escaped).
-- `JWT_SECRET` — generate with:
-  ```bash
-  node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
-  ```
+The npm database scripts load `.env.local`. Verify both database URLs before running them. For an **empty disposable development database only**, initialize tables with `npm run db:push`. Existing installations may contain legacy tag tables outside the current Prisma model. Never run automatic schema sync against those databases.
 
-### 3. Set up the database
-
-```bash
-npm run db:migrate     # creates tables from schema
-npm run db:generate    # generates Prisma client
-```
-
-### 4. Run the dev server
-
-```bash
+```sh
+npm run db:generate
 npm run dev
 ```
 
-Open http://localhost:3000 — you'll be redirected to `/login`.
+Open [Nexus locally](http://localhost:3000). Use a trusted HTTPS endpoint for access from another device.
 
----
+## Verification
 
-## Testing
-
-```bash
-npm test              # unit tests (Vitest)
-npm run test:ui       # Vitest with browser UI
-npm run test:e2e      # end-to-end (Playwright)
-npm run test:e2e:ui   # Playwright with browser UI
+```sh
+npx next typegen
+npm run lint
+npx tsc --noEmit
+node --experimental-strip-types --test --test-isolation=none tests/*.test.mjs
+npm run build
+git diff --check
 ```
 
----
+Run `npm run start` to inspect the production build. Exercise login, opening a legacy note, editing Markdown, failed saves, draft recovery, downloads and phone navigation with disposable data. See [system design](./SYSTEM_DESIGN.md) for data boundaries and [testing guide](./TESTING_GUIDE.md) for additional testing infrastructure.
 
-## Deployment (Vercel)
+## Release
 
-1. Push to GitHub
-2. Import project on https://vercel.com
-3. Add environment variables in Vercel dashboard:
-   - `DATABASE_URL`
-   - `APP_PASSWORD_HASH` (Important: Use the raw hash without `\` escapes here, e.g., `$2b$12$...`)
-   - `JWT_SECRET`
-4. Deploy — done
+This repository deploys from `main` through Vercel. Verify the production configuration and confirm the existing database matches the required Note and Notebook columns before pushing. The build runs Prisma client generation and Next.js compilation. It runs no migrations. Keep existing tag tables and original note data. A ZIP export contains note text and does not replace a database backup.
 
-Every `git push` to `main` auto-deploys via Vercel.
-
----
-
-## Database Management
-
-```bash
-npm run db:studio     # visual database browser (Prisma Studio)
-npm run db:migrate    # run new migrations
-npm run db:push       # push schema changes without migration (dev only)
-```
-
----
-
-## Documentation
-
-For further information on architecture, database workflows, and upcoming features, refer to the following files:
-- **[`CLAUDE.md`](./CLAUDE.md)** — Architectural decisions, frontend/backend routing logic, and guidelines for AI assistants navigating the codebase.
-- **[`MIGRATION.md`](./MIGRATION.md)** — Comprehensive guide covering the database migration to Neon DB, along with Prisma schema drift fallback strategies.
-- **[`TODO.md`](./TODO.md)** — Current tasks, planned features, and remaining technical debt to track.
-
----
-
-## Project Structure
-
-```
-nexus/
-├── src/
-│   ├── app/
-│   │   ├── (auth)/login/         # Login page
-│   │   ├── (app)/notes/          # Main notes page
-│   │   ├── api/
-│   │   │   ├── auth/             # POST /api/auth
-│   │   │   └── notes/            # GET, POST /api/notes
-│   │   │       └── [id]/         # GET, PATCH, DELETE /api/notes/:id
-│   │   ├── globals.css
-│   │   └── layout.tsx
-│   ├── components/
-│   │   ├── editor/               # TipTap editor
-│   │   ├── layout/               # Sidebar, header
-│   │   └── ui/                   # ThemeProvider, buttons, inputs
-│   ├── hooks/                    # useApi
-│   ├── lib/                      # db, auth, validations
-│   ├── proxy.ts                   # JWT route protection
-│   └── types/                    # Shared TypeScript types
-├── prisma/
-│   └── schema.prisma
-├── tests/
-│   ├── unit/                     # Vitest unit tests
-│   ├── e2e/                      # Playwright E2E tests
-│   └── setup.ts
-├── .github/workflows/ci.yml      # GitHub Actions CI
-├── .env.example
-└── README.md
-```
+For rollback, redeploy the previous known-good application build. Review schema changes, backups and any data conversion separately. See the [backlog](./TODO.md) and [nested folders proposal](./DRAFT.md).

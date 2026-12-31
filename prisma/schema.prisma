@@ -21,8 +21,6 @@ model Note {
   notebook  Notebook? @relation(fields: [notebookId], references: [id])
   notebookId String?
 
-  tags      NoteTag[]
-
   @@index([notebookId])
 }
 
@@ -33,21 +31,4 @@ model Notebook {
   updatedAt DateTime @updatedAt
 
   notes     Note[]
-}
-
-model Tag {
-  id    String    @id @default(cuid())
-  name  String    @unique
-
-  notes NoteTag[]
-}
-
-model NoteTag {
-  note   Note   @relation(fields: [noteId], references: [id], onDelete: Cascade)
-  noteId String
-
-  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
-  tagId  String
-
-  @@id([noteId, tagId])
 }
